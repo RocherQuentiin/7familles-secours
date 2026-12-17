@@ -1,0 +1,34 @@
+export interface Family {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface Card {
+  id: string;
+  family_id: string;
+  title: string;
+  synonyms: string[];
+  image_url?: string;
+  hint?: string;
+}
+
+export interface Room {
+  id: string;
+  code: string;
+  status: 'waiting' | 'playing' | 'finished';
+  mode: 'easy' | 'qcm' | 'expert';
+  current_turn_player_id: string | null;
+  draw_pile: string[];
+  last_action: { text: string; type: 'success' | 'miss' | 'info' } | null;
+}
+
+export interface Player {
+  id: string;
+  room_id: string;
+  name: string;
+  seat_order: number;
+  hand: string[];
+  completed_families: string[];
+  is_host: boolean;
+}
