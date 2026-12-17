@@ -17,6 +17,7 @@ export default function App() {
   const [families, setFamilies] = useState<Family[]>([]);
   const [allCards, setAllCards] = useState<Card[]>([]);
 
+  // 1. Charge les cartes, détecte ?room=XXXX et restaure la session si on recharge (F5)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('room');
@@ -28,9 +29,41 @@ export default function App() {
       if (fams) setFamilies(fams);
       if (crds) setAllCards(crds);
     };
+
+    const restoreSession = async () => {
+      const savedRoomId = localStorage.getItem('7fam_room_id');
+      const savedPlayerId = localStorage.getItem('7fam_player_id');
+      if (!savedRoomId || !savedPlayerId) return;
+
+      const { data: r } = await supabase
+        .from('rooms')
+        .select('*')
+        .eq('id', savedRoomId)
+        .single();
+
+      const { data: p } = await supabase
+        .from('players')
+        .select('*')
+        .eq('room_id', savedRoomId)
+        .order('seat_order', { ascending: true });
+
+      const me = p?.find((x) => x.id === savedPlayerId);
+
+      if (r && p && me) {
+        setRoom(r);
+        setPlayers(p);
+        setCurrentPlayer(me);
+      } else {
+        localStorage.removeItem('7fam_room_id');
+        localStorage.removeItem('7fam_player_id');
+      }
+    };
+
     loadCatalog();
+    restoreSession();
   }, []);
 
+  // 2. Abonnement Realtime + polling de secours toutes les 2 secondes
   useEffect(() => {
     if (!room) return;
 
@@ -50,13 +83,18 @@ export default function App() {
       }
     };
 
+    refreshData();
+
     const channel = supabase
       .channel(`room:${room.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms', filter: `id=eq.${room.id}` }, refreshData)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'players', filter: `room_id=eq.${room.id}` }, refreshData)
       .subscribe();
 
+    const interval = setInterval(refreshData, 2000);
+
     return () => {
+      clearInterval(interval);
       supabase.removeChannel(channel);
     };
   }, [room?.id, currentPlayer?.id]);
@@ -73,6 +111,10 @@ export default function App() {
       .select()
       .single();
 
+    if (!newPlayer) return;
+
+    localStorage.setItem('7fam_room_id', newRoom.id);
+    localStorage.setItem('7fam_player_id', newPlayer.id);
     setRoom(newRoom);
     setCurrentPlayer(newPlayer);
     setPlayers([newPlayer]);
@@ -101,9 +143,21 @@ export default function App() {
       .select()
       .single();
 
+    if (!newPlayer) return;
+
+    localStorage.setItem('7fam_room_id', existingRoom.id);
+    localStorage.setItem('7fam_player_id', newPlayer.id);
     setRoom(existingRoom);
     setCurrentPlayer(newPlayer);
     setPlayers([...(existingPlayers || []), newPlayer]);
+  };
+
+  const leaveRoom = () => {
+    localStorage.removeItem('7fam_room_id');
+    localStorage.removeItem('7fam_player_id');
+    setRoom(null);
+    setCurrentPlayer(null);
+    setPlayers([]);
   };
 
   if (view === 'admin') {
@@ -145,16 +199,25 @@ export default function App() {
             Accès Administration (Import JSON)
           </button>
         </div>
-      ) : room.status === 'waiting' ? (
-        <Lobby room={room} players={players} currentPlayer={currentPlayer} allCards={allCards} />
       ) : (
-        <GameBoard
-          room={room}
-          players={players}
-          currentPlayer={currentPlayer}
-          families={families}
-          allCards={allCards}
-        />
+        <div className="space-y-4">
+          {room.status === 'waiting' ? (
+            <Lobby room={room} players={players} currentPlayer={currentPlayer} allCards={allCards} />
+          ) : (
+            <GameBoard
+              room={room}
+              players={players}
+              currentPlayer={currentPlayer}
+              families={families}
+              allCards={allCards}
+            />
+          )}
+          <div className="text-center">
+            <button onClick={leaveRoom} className="text-xs text-gray-400 hover:text-red-500 underline">
+              Quitter la salle
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );
