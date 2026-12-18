@@ -10,6 +10,7 @@ export default function App() {
   const [view, setView] = useState<'home' | 'admin'>('home');
   const [playerName, setPlayerName] = useState('');
   const [roomCodeInput, setRoomCodeInput] = useState('');
+  const [isInviteFlow, setIsInviteFlow] = useState(false);
 
   const [room, setRoom] = useState<Room | null>(null);
   const [players, setPlayers] = useState<Player[]>([]);
@@ -21,7 +22,10 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('room');
-    if (code) setRoomCodeInput(code.toUpperCase());
+    if (code) {
+      setRoomCodeInput(code.toUpperCase());
+      setIsInviteFlow(true);
+    }
 
     const loadCatalog = async () => {
       const { data: fams } = await supabase.from('families').select('*');
@@ -189,43 +193,88 @@ const leaveRoom = () => {
             </p>
           </div>
 
-          <input
-            type="text"
-            placeholder="Ton prénom"
-            value={playerName}
-            onChange={(e) => setPlayerName(e.target.value)}
-            className="w-full p-3 bg-sss-surface border border-slate-300 rounded-xl text-sss-navy-dark placeholder:text-slate-500 font-medium focus:outline-none focus:ring-2 focus:ring-sss-gold"
-          />
+          {isInviteFlow ? (
+            /* VUE INVITATION (quand ?room=XXXX est dans l'URL) */
+            <div className="space-y-4">
+              <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl text-center">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-sss-blue">
+                  Tu as été invité à rejoindre la salle
+                </p>
+                <p className="text-3xl font-black text-sss-navy tracking-widest mt-1">
+                  {roomCodeInput}
+                </p>
+              </div>
 
-          <button
-            onClick={createRoom}
-            className="w-full py-3 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl shadow-md transition uppercase tracking-wide text-sm"
-          >
-            Créer une nouvelle partie
-          </button>
+              <input
+                type="text"
+                placeholder="Ton prénom"
+                value={playerName}
+                onChange={(e) => setPlayerName(e.target.value)}
+                className="w-full p-3 bg-sss-surface border border-slate-300 rounded-xl text-sss-navy-dark placeholder:text-slate-500 font-medium focus:outline-none focus:ring-2 focus:ring-sss-gold"
+                autoFocus
+              />
 
-          <div className="border-t border-slate-200 pt-4 space-y-3">
-            <input
-              type="text"
-              placeholder="Code salle (ex: A7K9)"
-              value={roomCodeInput}
-              onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
-              className="w-full p-3 bg-sss-surface border border-slate-300 rounded-xl uppercase text-sss-navy-dark placeholder:text-slate-500 font-bold tracking-widest text-center focus:outline-none focus:ring-2 focus:ring-sss-blue"
-            />
-            <button
-              onClick={joinRoom}
-              className="w-full py-3 bg-sss-navy hover:bg-sss-navy-dark text-white font-bold rounded-xl shadow-md transition uppercase tracking-wide text-sm"
-            >
-              Rejoindre la partie
-            </button>
-          </div>
+              <button
+                onClick={joinRoom}
+                className="w-full py-3.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl shadow-md transition uppercase tracking-wide text-sm"
+              >
+                Rejoindre la partie
+              </button>
 
-          <button
-            onClick={() => setView('admin')}
-            className="w-full text-xs text-slate-500 hover:text-sss-navy underline transition"
-          >
-            Accès Administration (Import JSON)
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsInviteFlow(false);
+                  setRoomCodeInput('');
+                  window.history.replaceState({}, '', window.location.pathname);
+                }}
+                className="w-full text-xs text-slate-400 hover:text-sss-navy underline transition pt-1"
+              >
+                Ce n'est pas ma salle — créer ou rejoindre une autre partie
+              </button>
+            </div>
+          ) : (
+            /* VUE CLASSIQUE (accès direct sans lien d'invitation) */
+            <>
+              <input
+                type="text"
+                placeholder="Ton prénom"
+                value={playerName}
+                onChange={(e) => setPlayerName(e.target.value)}
+                className="w-full p-3 bg-sss-surface border border-slate-300 rounded-xl text-sss-navy-dark placeholder:text-slate-500 font-medium focus:outline-none focus:ring-2 focus:ring-sss-gold"
+              />
+
+              <button
+                onClick={createRoom}
+                className="w-full py-3 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl shadow-md transition uppercase tracking-wide text-sm"
+              >
+                Créer une nouvelle partie
+              </button>
+
+              <div className="border-t border-slate-200 pt-4 space-y-3">
+                <input
+                  type="text"
+                  placeholder="Code salle (ex: A7K9)"
+                  value={roomCodeInput}
+                  onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
+                  className="w-full p-3 bg-sss-surface border border-slate-300 rounded-xl uppercase text-sss-navy-dark placeholder:text-slate-500 font-bold tracking-widest text-center focus:outline-none focus:ring-2 focus:ring-sss-blue"
+                />
+                <button
+                  onClick={joinRoom}
+                  className="w-full py-3 bg-sss-navy hover:bg-sss-navy-dark text-white font-bold rounded-xl shadow-md transition uppercase tracking-wide text-sm"
+                >
+                  Rejoindre la partie
+                </button>
+              </div>
+
+              <button
+                onClick={() => setView('admin')}
+                className="w-full text-xs text-slate-500 hover:text-sss-navy underline transition"
+              >
+                Accès Administration (Import JSON)
+              </button>
+            </>
+          )}
         </div>
       ) : (
         <div className="space-y-4">
