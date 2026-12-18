@@ -21,6 +21,7 @@ export interface Room {
   current_turn_player_id: string | null;
   draw_pile: string[];
   last_action: { text: string; type: 'success' | 'miss' | 'info' } | null;
+  turn_started_at?: string;
 }
 
 export interface Player {

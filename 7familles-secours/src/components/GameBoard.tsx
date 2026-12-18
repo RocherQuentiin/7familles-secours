@@ -1,10 +1,10 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import Fuse from 'fuse.js';
 import { supabase } from '../lib/supabase';
 import type { Card, Family, Player, Room } from '../types';
 import { checkCompletedFamilies } from '../lib/gameLogic';
+
 import {
-  Layers,
   X,
   CheckCircle2,
   Users,
@@ -42,7 +42,12 @@ export function GameBoard({
   const [activeFamilyFilter, setActiveFamilyFilter] = useState<string>('all');
   const [infoTab, setInfoTab] = useState<'rules' | 'help' | 'about' | null>(null);
   const [qcmOptions, setQcmOptions] = useState<Card[]>([]);
+  const TURN_DURATION = 60; // secondes pour jouer
+  const WARNING_DURATION = 15; // secondes pour cliquer sur "Je suis là !"
 
+  const [timeLeft, setTimeLeft] = useState<number>(TURN_DURATION);
+  const [showIdlePopup, setShowIdlePopup] = useState<boolean>(false);
+  const [idleCountdown, setIdleCountdown] = useState<number>(WARNING_DURATION);
   const isMyTurn = room.current_turn_player_id === currentPlayer.id;
   const currentTurnPlayer = players.find((p) => p.id === room.current_turn_player_id);
   const opponents = players.filter((p) => p.id !== currentPlayer.id);
@@ -170,6 +175,94 @@ export function GameBoard({
         .eq('id', room.id);
     }
   };
+  const handleIdleKick = async () => {
+    setShowIdlePopup(false);
+
+    // 1. Remettre les cartes du joueur dans la pioche et mélanger
+    const returnedCards = [...currentPlayer.hand];
+    const newDrawPile = [...room.draw_pile, ...returnedCards].sort(() => Math.random() - 0.5);
+
+    // 2. Trouver le joueur suivant avant de supprimer le joueur inactif
+    const remainingPlayers = players.filter((p) => p.id !== currentPlayer.id);
+    const nextPlayer =
+      remainingPlayers.length > 0
+        ? getNextPlayer(currentPlayer.seat_order, newDrawPile.length > 0)
+        : null;
+
+    // 3. Mettre à jour la salle (pioche + prochain tour + message)
+    if (nextPlayer && nextPlayer.id !== currentPlayer.id) {
+      await supabase
+        .from('rooms')
+        .update({
+          draw_pile: newDrawPile,
+          current_turn_player_id: nextPlayer.id,
+          turn_started_at: new Date().toISOString(),
+          last_action: {
+            text: `${currentPlayer.name} a quitté la partie (inactivité). Ses ${returnedCards.length} carte(s) ont été remises dans la pioche.`,
+            type: 'miss',
+          },
+        })
+        .eq('id', room.id);
+    }
+
+    // 4. Supprimer le joueur inactif de la salle
+    await supabase.from('players').delete().eq('id', currentPlayer.id);
+
+    // 5. Ramener le joueur à l'accueil
+    onLeave();
+  };
+
+  const handleConfirmStillHere = async () => {
+    setShowIdlePopup(false);
+    setIdleCountdown(WARNING_DURATION);
+    setTimeLeft(TURN_DURATION);
+    await supabase
+      .from('rooms')
+      .update({ turn_started_at: new Date().toISOString() })
+      .eq('id', room.id);
+  };
+  // 1. Décompte principal du tour (uniquement quand c'est mon tour)
+  useEffect(() => {
+    if (!isMyTurn) {
+      setShowIdlePopup(false);
+      setTimeLeft(TURN_DURATION);
+      return;
+    }
+
+    const startTime = room.turn_started_at ? new Date(room.turn_started_at).getTime() : Date.now();
+
+    const interval = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - startTime) / 1000);
+      const remaining = Math.max(0, TURN_DURATION - elapsed);
+      setTimeLeft(remaining);
+
+      if (remaining === 0) {
+        clearInterval(interval);
+        setIdleCountdown(WARNING_DURATION);
+        setShowIdlePopup(true);
+      }
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [isMyTurn, room.turn_started_at]);
+
+  // 2. Décompte de la pop-up "Tu es toujours là ?"
+  useEffect(() => {
+    if (!showIdlePopup) return;
+
+    const timer = setInterval(() => {
+      setIdleCountdown((prev) => {
+        if (prev <= 1) {
+          clearInterval(timer);
+          handleIdleKick();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [showIdlePopup]);
 
   const handleAsk = async () => {
     if (!targetPlayerId || !selectedFamilyId) return;
@@ -392,11 +485,13 @@ export function GameBoard({
         <div
           className={`px-3 py-1.5 rounded-full text-xs font-extrabold tracking-wide flex items-center gap-1.5 shadow ${
             isMyTurn
-              ? 'bg-sss-gold text-sss-navy-dark animate-pulse'
+              ? timeLeft <= 10
+                ? 'bg-sss-red text-white animate-pulse'
+                : 'bg-sss-gold text-sss-navy-dark animate-pulse'
               : 'bg-white/10 text-slate-200 backdrop-blur'
           }`}
         >
-          {isMyTurn ? "C'EST À TOI !" : `Tour de ${currentTurnPlayer?.name || '...'}`}
+          {isMyTurn ? `C'EST À TOI ! (${timeLeft}s)` : `Tour de ${currentTurnPlayer?.name || '...'}`}
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -716,7 +811,25 @@ export function GameBoard({
           </div>
         </div>
       )}
-
+      {/* 7. POP-UP D'INACTIVITÉ */}
+      {showIdlePopup && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-xs bg-white text-sss-navy-dark rounded-3xl p-5 text-center space-y-4 shadow-2xl border-t-4 border-sss-red">
+            <h3 className="font-black text-lg text-sss-navy">Tu es toujours là ?</h3>
+            <p className="text-xs text-slate-600">
+              Temps écoulé ! Sans réponse de ta part, tu quitteras la partie et tes cartes seront
+              remises dans la pioche dans{' '}
+              <strong className="text-sss-red text-sm">{idleCountdown}s</strong>.
+            </p>
+            <button
+              onClick={handleConfirmStillHere}
+              className="w-full py-3 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl shadow uppercase tracking-wide text-xs"
+            >
+              Je suis là !
+            </button>
+          </div>
+        </div>
+      )}
       {/* 6. MODALE RÈGLES / CARTE AIDE / À PROPOS */}
       {infoTab && (
         <InfoModal initialTab={infoTab} onClose={() => setInfoTab(null)} allCards={allCards} />
