@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { X, BookOpen, HelpCircle, Info, Search } from 'lucide-react';
+import { X, HelpCircle, BookOpen, Info, Search, ShieldCheck } from 'lucide-react';
 import type { Card } from '../types';
 
 interface InfoModalProps {
@@ -9,208 +9,160 @@ interface InfoModalProps {
 }
 
 export function InfoModal({ initialTab, onClose, allCards }: InfoModalProps) {
-  const [tab, setTab] = useState<'rules' | 'help' | 'about'>(initialTab);
-  const [search, setSearch] = useState('');
+  const [activeTab, setActiveTab] = useState<'rules' | 'help' | 'about'>(initialTab);
+  const [searchQuery, setSearchQuery] = useState('');
 
-  // Symptômes uniques triés et regroupés par initiale (Index A-Z)
-  const groupedSymptoms = useMemo(() => {
-    const unique = Array.from(new Set(allCards.map((c) => c.title))).sort((a, b) =>
-      a.localeCompare(b, 'fr')
-    );
-    const filtered = unique.filter((s) =>
-      s.toLowerCase().includes(search.trim().toLowerCase())
-    );
-
-    const groups: Record<string, string[]> = {};
-    for (const symptom of filtered) {
-      const letter = symptom[0].toUpperCase();
-      if (!groups[letter]) groups[letter] = [];
-      groups[letter].push(symptom);
-    }
-    return { groups, total: filtered.length };
-  }, [allCards, search]);
+  // Index alphabétique A-Z des symptômes pour la Carte Aide
+  const sortedUniqueTitles = useMemo(() => {
+    const titles = Array.from(new Set(allCards.map((c) => c.title.trim())));
+    const filtered = searchQuery.trim()
+      ? titles.filter((t) => t.toLowerCase().includes(searchQuery.toLowerCase()))
+      : titles;
+    return filtered.sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [allCards, searchQuery]);
 
   return (
     <div
-      onClick={onClose}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md max-h-[85dvh] bg-white text-sss-navy-dark rounded-3xl shadow-2xl flex flex-col overflow-hidden border-t-4 border-sss-gold"
-      >
-        {/* Header + Onglets */}
-        <div className="bg-sss-navy text-white px-4 pt-3 pb-2.5 flex items-center justify-between">
+      <div className="w-full max-w-lg max-h-[85vh] bg-white text-sss-navy-dark rounded-3xl shadow-2xl border-t-4 border-sss-gold flex flex-col overflow-hidden">
+        {/* Header & Onglets */}
+        <div className="p-4 border-b border-slate-100 flex items-center justify-between gap-2">
           <div className="flex gap-1.5">
             <button
-              onClick={() => setTab('rules')}
-              className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1 transition ${
-                tab === 'rules' ? 'bg-sss-gold text-sss-navy-dark' : 'bg-white/10 text-white hover:bg-white/20'
+              onClick={() => setActiveTab('rules')}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 transition ${
+                activeTab === 'rules'
+                  ? 'bg-sss-navy text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              <HelpCircle size={13} /> Règles
+              <HelpCircle size={14} /> Règles
             </button>
             <button
-              onClick={() => setTab('help')}
-              className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1 transition ${
-                tab === 'help' ? 'bg-sss-gold text-sss-navy-dark' : 'bg-white/10 text-white hover:bg-white/20'
+              onClick={() => setActiveTab('help')}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 transition ${
+                activeTab === 'help'
+                  ? 'bg-sss-navy text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              <BookOpen size={13} /> Aide
+              <BookOpen size={14} /> Aide
             </button>
             <button
-              onClick={() => setTab('about')}
-              className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1 transition ${
-                tab === 'about' ? 'bg-sss-gold text-sss-navy-dark' : 'bg-white/10 text-white hover:bg-white/20'
+              onClick={() => setActiveTab('about')}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 transition ${
+                activeTab === 'about'
+                  ? 'bg-sss-navy text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              <Info size={13} /> À propos
+              <Info size={14} /> À propos
             </button>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 transition"
+            className="p-1.5 bg-slate-100 hover:bg-slate-200 rounded-full text-slate-600"
           >
-            <X size={16} />
+            <X size={18} />
           </button>
         </div>
 
         {/* Contenu scrollable */}
-        <div className="p-4 overflow-y-auto space-y-4 text-sm leading-relaxed">
-          {tab === 'rules' && (
+        <div className="p-5 overflow-y-auto space-y-4 text-sm leading-relaxed">
+          {activeTab === 'rules' && (
             <div className="space-y-3">
-              <div>
-                <h4 className="font-black text-sss-navy uppercase text-xs">Matériel et but</h4>
-                <p className="text-slate-700">
-                  49 cartes, 7 familles de 7. De 2 à 6 joueurs. Réunir le plus de familles complètes.
-                </p>
-              </div>
-              <div>
-                <h4 className="font-black text-sss-navy uppercase text-xs">Préparation</h4>
-                <p className="text-slate-700">
-                  Mélanger et distribuer 7 cartes par joueur. Poser les autres, face cachée, en pioche.
-                </p>
-              </div>
-              <div>
-                <h4 className="font-black text-sss-navy uppercase text-xs">Début de partie</h4>
-                <p className="text-slate-700">
-                  Le plus jeune commence. On joue dans le sens des aiguilles d'une montre.
-                </p>
-              </div>
-              <div>
-                <h4 className="font-black text-sss-navy uppercase text-xs">Demander une carte</h4>
-                <p className="text-slate-700">
-                  À son tour, demander à un joueur une carte précise. Il faut déjà posséder au moins une carte de cette famille.
-                </p>
-              </div>
-              <div>
-                <h4 className="font-black text-sss-navy uppercase text-xs">Si la carte est présente</h4>
-                <p className="text-slate-700">
-                  L'autre joueur la donne. On peut alors demander une nouvelle carte.
-                </p>
-              </div>
-              <div className="p-3 bg-sss-surface rounded-xl border-l-4 border-sss-gold">
-                <h4 className="font-black text-sss-navy uppercase text-xs">Sinon... (et bonne pioche !)</h4>
-                <p className="text-slate-700">
-                  Piocher une carte : le tour se termine. Si la pioche est vide, passer son tour.{' '}
-                  <strong className="text-sss-navy">
-                    Bonne pioche : si la carte piochée est exactement celle que tu venais de demander, tu peux rejouer immédiatement !
-                  </strong>
-                </p>
-              </div>
-              <div>
-                <h4 className="font-black text-sss-navy uppercase text-xs">Les synonymes sont permis</h4>
-                <p className="text-slate-700">
-                  On peut nommer le symptôme avec un autre mot de sens proche.
-                </p>
-              </div>
-              <div>
-                <h4 className="font-black text-sss-navy uppercase text-xs">Fin de partie</h4>
-                <p className="text-slate-700">
-                  La partie s'arrête quand toutes les familles sont complètes. Le joueur qui a le plus de familles gagne !
-                </p>
-              </div>
+              <h3 className="text-lg font-black text-sss-navy">Règles du jeu</h3>
+              <ul className="space-y-2.5 text-slate-700">
+                <li>
+                  <strong className="text-sss-navy">Matériel et but :</strong> 49 cartes, 7 familles de 7. De 2 à 6 joueurs. Réunir le plus de familles complètes.
+                </li>
+                <li>
+                  <strong className="text-sss-navy">Préparation :</strong> Mélanger et distribuer 7 cartes par joueur. Poser les autres, face cachée, en pioche.
+                </li>
+                <li>
+                  <strong className="text-sss-navy">Début de partie :</strong> Le plus jeune commence (en ligne, selon l'ordre d'arrivée). On joue dans le sens des aiguilles d'une montre.
+                </li>
+                <li>
+                  <strong className="text-sss-navy">Demander une carte :</strong> À son tour, demander à un joueur une carte précise. Il faut déjà posséder une carte de cette famille.
+                </li>
+                <li>
+                  <strong className="text-sss-navy">Si la carte est présente :</strong> L'autre joueur la donne. On peut alors demander une nouvelle carte.
+                </li>
+                <li>
+                  <strong className="text-sss-navy">Sinon… (et Bonne pioche) :</strong> Piocher une carte. Si c'est exactement la carte demandée (<em>Bonne pioche !</em>), vous rejouez. Sinon, le tour se termine. Si la pioche est vide, passer son tour.
+                </li>
+                <li>
+                  <strong className="text-sss-navy">Les synonymes sont permis :</strong> On peut nommer le symptôme avec un autre mot de sens proche (en mode Expert).
+                </li>
+                <li>
+                  <strong className="text-sss-navy">Fin de partie :</strong> La partie s'arrête quand toutes les familles sont complètes. Le joueur qui a le plus de familles gagne !
+                </li>
+              </ul>
             </div>
           )}
 
-          {tab === 'help' && (
-            <div className="space-y-4">
-              {/* Barre de recherche sobre */}
+          {activeTab === 'help' && (
+            <div className="space-y-3">
               <div className="relative">
-                <Search
-                  size={15}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                />
+                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
-                  placeholder="Rechercher un symptôme..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="w-full pl-9 pr-9 py-2.5 bg-sss-surface border border-slate-200 rounded-xl text-xs font-medium text-sss-navy-dark placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sss-gold/60 focus:border-sss-gold transition"
+                  placeholder="Rechercher un symptôme (A-Z)..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-sss-gold"
                 />
-                {search && (
-                  <button
-                    onClick={() => setSearch('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-sss-navy p-1"
-                  >
-                    <X size={14} />
-                  </button>
-                )}
               </div>
-
-              <p className="text-[11px] font-semibold text-slate-500 -mt-2">
-                {groupedSymptoms.total} symptôme{groupedSymptoms.total > 1 ? 's' : ''} affiché{groupedSymptoms.total > 1 ? 's' : ''}
+              <p className="text-xs font-bold text-slate-500">
+                {sortedUniqueTitles.length} symptôme{sortedUniqueTitles.length > 1 ? 's' : ''} affiché{sortedUniqueTitles.length > 1 ? 's' : ''}
               </p>
-
-              {/* Index alphabétique épuré */}
-              {groupedSymptoms.total === 0 ? (
-                <p className="text-center text-xs text-slate-400 py-6">
-                  Aucun symptôme trouvé pour « {search} ».
-                </p>
-              ) : (
-                <div className="space-y-4">
-                  {Object.entries(groupedSymptoms.groups).map(([letter, items]) => (
-                    <div key={letter} className="space-y-1.5">
-                      <div className="flex items-center gap-2">
-                        <span className="w-6 h-6 rounded-lg bg-sss-navy/10 text-sss-navy font-black text-xs flex items-center justify-center">
-                          {letter}
-                        </span>
-                        <div className="h-px bg-slate-100 flex-1" />
-                      </div>
-                      <ul className="divide-y divide-slate-100 bg-slate-50/70 rounded-xl border border-slate-100">
-                        {items.map((symptom) => (
-                          <li
-                            key={symptom}
-                            className="px-3 py-2 text-xs font-semibold text-slate-700"
-                          >
-                            {symptom}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <div className="flex flex-wrap gap-1.5">
+                {sortedUniqueTitles.map((title) => (
+                  <span
+                    key={title}
+                    className="px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-sss-navy-dark"
+                  >
+                    {title}
+                  </span>
+                ))}
+              </div>
             </div>
           )}
 
-          {tab === 'about' && (
-            <div className="space-y-3 text-center">
-              <img
-                src="/logo-sss.png"
-                alt="Sauveteurs Secouristes de la Seine"
-                className="w-20 h-20 mx-auto drop-shadow"
-              />
-              <h3 className="font-black text-lg text-sss-navy">À chacun son symptôme !</h3>
-              <ul className="text-left space-y-2 text-slate-700 text-xs">
-                <li>• Jeu créé par l'<strong>Association des Sauveteurs Secouristes de la Seine</strong>.</li>
-                <li>• Destiné aux secouristes <strong>PSE1 et PSE2</strong>, pour consolider et approfondir leurs connaissances.</li>
-                <li>• Basé sur les <strong>Références Techniques Nationales de 2026</strong>.</li>
-                <li>• Un support pédagogique pour réviser les signes, développer son raisonnement et renforcer ses réflexes.</li>
-              </ul>
-              <p className="p-2.5 bg-amber-50 border border-sss-gold/50 rounded-xl text-[11px] font-bold text-sss-navy">
-                À utiliser comme support de révision, il ne remplace pas la formation officielle.
-              </p>
+          {activeTab === 'about' && (
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-lg font-black text-sss-navy mb-2">Pourquoi ce jeu ?</h3>
+                <ul className="space-y-2 text-slate-700">
+                  <li>Jeu créé par l'<strong>Association des Sauveteurs Secouristes de la Seine</strong>.</li>
+                  <li>Destiné aux secouristes <strong>PSE1 et PSE2</strong>, pour consolider et approfondir leurs connaissances.</li>
+                  <li>Basé sur les <strong>Références Techniques Nationales de 2026</strong>.</li>
+                  <li>Un support pédagogique pour réviser les signes, développer son raisonnement et renforcer ses réflexes face aux différentes situations d'intervention.</li>
+                </ul>
+                <p className="mt-3 p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs font-bold text-amber-900 text-center">
+                  À utiliser comme support de révision, il ne remplace pas la formation officielle.
+                </p>
+              </div>
+
+              {/* Bloc Confidentialité & Données */}
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-2">
+                <h4 className="text-xs font-black uppercase text-sss-navy flex items-center gap-1.5">
+                  <ShieldCheck size={15} className="text-emerald-600" />
+                  Confidentialité & données
+                </h4>
+                <ul className="space-y-1.5 text-xs text-slate-600 list-disc pl-4">
+                  <li>
+                    Le prénom ou pseudo saisi sert uniquement à identifier les joueurs dans la salle et est <strong>supprimé automatiquement après 14 jours</strong>.
+                  </li>
+                  <li>
+                    Des statistiques de jeu <strong>strictement anonymes</strong> (nombre de parties, réussites et erreurs sur les signes en mode QCM) sont conservées à des fins pédagogiques pour améliorer la formation des secouristes.
+                  </li>
+                </ul>
+              </div>
             </div>
           )}
         </div>
