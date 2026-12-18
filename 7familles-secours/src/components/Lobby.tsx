@@ -13,7 +13,7 @@ interface LobbyProps {
 }
 
 export function Lobby({ room, players, currentPlayer, allCards }: LobbyProps) {
-  const [mode, setMode] = useState<'easy' | 'qcm' | 'expert'>(room.mode);
+  const [mode, setMode] = useState<'choice' | 'qcm' | 'expert'>(room.mode);
   const joinUrl = `${window.location.origin}/?room=${room.code}`;
 
   const copyLink = () => {
@@ -92,10 +92,10 @@ export function Lobby({ room, players, currentPlayer, allCards }: LobbyProps) {
             <label className="text-sm font-medium text-gray-700">Mode de demande :</label>
             <select
               value={mode}
-              onChange={(e) => setMode(e.target.value as 'easy' | 'qcm' | 'expert')}
+              onChange={(e) => setMode(e.target.value as 'choice' | 'qcm' | 'expert')}
               className="w-full mt-1 p-2 border rounded-lg"
             >
-              <option value="easy">Découverte (Boutons)</option>
+              <option value="choice">Découverte (Boutons)</option>
               <option value="qcm">QCM (Trouver le bon signe)</option>
               <option value="expert">Expert (Saisie libre)</option>
             </select>

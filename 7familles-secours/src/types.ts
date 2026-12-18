@@ -17,7 +17,7 @@ export interface Room {
   id: string;
   code: string;
   status: 'waiting' | 'playing' | 'finished';
-  mode: 'easy' | 'qcm' | 'expert';
+  mode: 'choice' | 'qcm' | 'expert';
   current_turn_player_id: string | null;
   draw_pile: string[];
   last_action: { text: string; type: 'success' | 'miss' | 'info' } | null;

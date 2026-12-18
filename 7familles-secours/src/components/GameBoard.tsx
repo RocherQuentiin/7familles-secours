@@ -379,34 +379,149 @@ export function GameBoard({
         })}
       </div>
 
-      {/* 3. CENTRE DU TAPIS : Action & bouton Demander */}
+      {/* 3. CENTRE DU TAPIS : Action & Formulaire de demande intégré */}
       <div
-        onClick={() => setSelectedInHandId(null)}
-        className="px-4 py-1 flex-1 flex flex-col items-center justify-center min-h-0"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) setSelectedInHandId(null);
+        }}
+        className="px-3 py-2 flex-1 flex flex-col items-center justify-center min-h-0 overflow-y-auto"
       >
-        {room.last_action ? (
-          <div
-            className={`w-full max-w-sm px-3.5 py-2.5 rounded-2xl text-center text-xs font-semibold shadow-xl border backdrop-blur ${
-              room.last_action.type === 'success'
-                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-100'
-                : room.last_action.type === 'miss'
-                ? 'bg-orange-500/20 border-orange-400/50 text-orange-100'
-                : 'bg-sky-500/20 border-sky-400/50 text-sky-100'
-            }`}
-          >
-            {room.last_action.text}
+        {isAskModalOpen && isMyTurn ? (
+          <div className="w-full max-w-md bg-white text-sss-navy-dark rounded-2xl p-3.5 space-y-2.5 shadow-2xl border-t-4 border-sss-gold">
+            <div className="flex items-center justify-between">
+              <h3 className="font-black text-sm text-sss-navy uppercase tracking-wide">
+                Demander une carte
+              </h3>
+              <button
+                onClick={closeAskModal}
+                className="p-1 bg-slate-100 rounded-full text-slate-600 hover:bg-slate-200"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <select
+                className="w-full p-2 bg-sss-surface rounded-xl font-medium text-xs border border-slate-300"
+                value={targetPlayerId}
+                onChange={(e) => setTargetPlayerId(e.target.value)}
+              >
+                <option value="">1. Adversaire</option>
+                {opponents.map((opp) => (
+                  <option key={opp.id} value={opp.id}>
+                    {opp.name} ({opp.hand.length})
+                  </option>
+                ))}
+              </select>
+
+              <select
+                className="w-full p-2 bg-sss-surface rounded-xl font-medium text-xs border border-slate-300"
+                value={selectedFamilyId}
+                onChange={(e) => {
+                  const famId = e.target.value;
+                  setSelectedFamilyId(famId);
+                  setSelectedCardId('');
+                  generateQcmOptions(famId);
+                }}
+              >
+                <option value="">2. Famille</option>
+                {families
+                  .filter((fam) => myFamilyCounts[fam.id] > 0)
+                  .map((fam) => (
+                    <option key={fam.id} value={fam.id}>
+                      {fam.name} ({myFamilyCounts[fam.id]}/7)
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            {selectedFamilyId && room.mode === 'choice' && (
+              <select
+                className="w-full p-2 bg-sss-surface rounded-xl font-medium text-xs border border-slate-300"
+                value={selectedCardId}
+                onChange={(e) => setSelectedCardId(e.target.value)}
+              >
+                <option value="">3. Choisir le signe</option>
+                {missingCardsInFamily.map((card) => (
+                  <option key={card.id} value={card.id}>
+                    {card.title}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {selectedFamilyId && room.mode === 'qcm' && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-slate-600">
+                  3. Trouve un signe (intrus = tour passé !) :
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto">
+                  {qcmOptions.map((card) => {
+                    const isPicked = selectedCardId === card.id;
+                    return (
+                      <button
+                        key={card.id}
+                        type="button"
+                        onClick={() => setSelectedCardId(card.id)}
+                        className={`w-full text-left px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition ${
+                          isPicked
+                            ? 'bg-sss-navy text-white border-sss-navy shadow'
+                            : 'bg-sss-surface text-sss-navy-dark border-slate-200 hover:border-sss-gold'
+                        }`}
+                      >
+                        {card.title}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {selectedFamilyId && room.mode === 'expert' && (
+              <input
+                type="text"
+                placeholder="3. Tape le nom du signe..."
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                className="w-full p-2 bg-sss-surface rounded-xl font-medium text-xs border border-slate-300"
+              />
+            )}
+
+            <button
+              onClick={handleAsk}
+              disabled={!targetPlayerId || !selectedFamilyId}
+              className="w-full py-2.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl shadow disabled:opacity-40 uppercase tracking-wide text-xs"
+            >
+              Valider la demande
+            </button>
           </div>
         ) : (
-          <p className="text-white/40 text-xs">En attente de la première action...</p>
-        )}
+          <>
+            {room.last_action ? (
+              <div
+                className={`w-full max-w-sm px-3.5 py-2.5 rounded-2xl text-center text-xs font-semibold shadow-xl border backdrop-blur ${
+                  room.last_action.type === 'success'
+                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-100'
+                    : room.last_action.type === 'miss'
+                    ? 'bg-orange-500/20 border-orange-400/50 text-orange-100'
+                    : 'bg-sky-500/20 border-sky-400/50 text-sky-100'
+                }`}
+              >
+                {room.last_action.text}
+              </div>
+            ) : (
+              <p className="text-white/40 text-xs">En attente de la première action...</p>
+            )}
 
-        {isMyTurn && (
-          <button
-            onClick={() => setIsAskModalOpen(true)}
-            className="mt-3 px-6 py-2.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-full shadow-lg shadow-black/20 active:scale-95 transition text-xs tracking-wide uppercase"
-          >
-            Demander une carte
-          </button>
+            {isMyTurn && (
+              <button
+                onClick={() => setIsAskModalOpen(true)}
+                className="mt-3 px-6 py-2.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-full shadow-lg shadow-black/20 active:scale-95 transition text-xs tracking-wide uppercase"
+              >
+                Demander une carte
+              </button>
+            )}
+          </>
         )}
       </div>
 
@@ -484,115 +599,7 @@ export function GameBoard({
         </div>
       )}
 
-      {/* 6. TIROIR DE DEMANDE (Bottom Sheet tactile) */}
-      {isAskModalOpen && isMyTurn && (
-        <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs flex items-end justify-center">
-          <div className="w-full max-w-md bg-white text-sss-navy-dark rounded-t-3xl p-5 space-y-3 shadow-2xl border-t-4 border-sss-gold">
-            <div className="flex items-center justify-between">
-              <h3 className="font-black text-lg text-sss-navy">Demander une carte</h3>
-              <button
-                onClick={closeAskModal}
-                className="p-1.5 bg-slate-100 rounded-full text-slate-600"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <select
-              className="w-full p-3 bg-sss-surface rounded-xl font-medium text-sm border border-slate-300"
-              value={targetPlayerId}
-              onChange={(e) => setTargetPlayerId(e.target.value)}
-            >
-              <option value="">1. Choisir un adversaire</option>
-              {opponents.map((opp) => (
-                <option key={opp.id} value={opp.id}>
-                  {opp.name} ({opp.hand.length} cartes)
-                </option>
-              ))}
-            </select>
-
-            <select
-              className="w-full p-3 bg-sss-surface rounded-xl font-medium text-sm border border-slate-300"
-              value={selectedFamilyId}
-              onChange={(e) => {
-                const famId = e.target.value;
-                setSelectedFamilyId(famId);
-                setSelectedCardId('');
-                generateQcmOptions(famId);
-              }}
-            >
-              <option value="">2. Choisir une famille</option>
-              {families.map((fam) => (
-                <option key={fam.id} value={fam.id}>
-                  {fam.name}
-                </option>
-              ))}
-            </select>
-
-            {selectedFamilyId && room.mode === 'easy' && (
-              <select
-                className="w-full p-3 bg-sss-surface rounded-xl font-medium text-sm border border-slate-300"
-                value={selectedCardId}
-                onChange={(e) => setSelectedCardId(e.target.value)}
-              >
-                <option value="">3. Choisir le signe</option>
-                {missingCardsInFamily.map((card) => (
-                  <option key={card.id} value={card.id}>
-                    {card.title}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {selectedFamilyId && room.mode === 'qcm' && (
-              <div className="space-y-2">
-                <p className="text-xs font-bold text-slate-600">
-                  3. Trouve un signe de cette famille (un intrus = tour passé !) :
-                </p>
-                <div className="grid grid-cols-1 gap-1.5 max-h-48 overflow-y-auto">
-                  {qcmOptions.map((card) => {
-                    const isPicked = selectedCardId === card.id;
-                    return (
-                      <button
-                        key={card.id}
-                        type="button"
-                        onClick={() => setSelectedCardId(card.id)}
-                        className={`w-full text-left px-3 py-2 rounded-xl border text-xs font-semibold transition ${
-                          isPicked
-                            ? 'bg-sss-navy text-white border-sss-navy shadow'
-                            : 'bg-sss-surface text-sss-navy-dark border-slate-200 hover:border-sss-gold'
-                        }`}
-                      >
-                        {card.title}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {selectedFamilyId && room.mode === 'expert' && (
-              <input
-                type="text"
-                placeholder="3. Tape le nom du signe..."
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                className="w-full p-3 bg-sss-surface rounded-xl font-medium text-sm border border-slate-300"
-              />
-            )}
-
-            <button
-              onClick={handleAsk}
-              disabled={!targetPlayerId || !selectedFamilyId}
-              className="w-full py-3.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl shadow-lg disabled:opacity-40 uppercase tracking-wide text-sm"
-            >
-              Valider la demande
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 7. MODALE RÈGLES / CARTE AIDE / À PROPOS */}
+      {/* 6. MODALE RÈGLES / CARTE AIDE / À PROPOS */}
       {infoTab && (
         <InfoModal initialTab={infoTab} onClose={() => setInfoTab(null)} allCards={allCards} />
       )}
