@@ -3,6 +3,7 @@ import Fuse from 'fuse.js';
 import { supabase } from '../lib/supabase';
 import type { Card, Family, Player, Room } from '../types';
 import { checkCompletedFamilies } from '../lib/gameLogic';
+import { Layers, Sparkles, X, CheckCircle2, Users, ZoomIn, LogOut } from 'lucide-react';
 
 interface GameBoardProps {
   room: Room;
@@ -10,17 +11,48 @@ interface GameBoardProps {
   currentPlayer: Player;
   families: Family[];
   allCards: Card[];
+  onLeave: () => void;
 }
 
-export function GameBoard({ room, players, currentPlayer, families, allCards }: GameBoardProps) {
+export function GameBoard({ room, players, currentPlayer, families, allCards, onLeave }: GameBoardProps) {
   const [targetPlayerId, setTargetPlayerId] = useState<string>('');
   const [selectedFamilyId, setSelectedFamilyId] = useState<string>('');
   const [selectedCardId, setSelectedCardId] = useState<string>('');
   const [searchText, setSearchText] = useState<string>('');
+  const [isAskModalOpen, setIsAskModalOpen] = useState<boolean>(false);
+  const [selectedInHandId, setSelectedInHandId] = useState<string | null>(null);
+  const [zoomedCard, setZoomedCard] = useState<Card | null>(null);
+  const [activeFamilyFilter, setActiveFamilyFilter] = useState<string>('all');
 
   const isMyTurn = room.current_turn_player_id === currentPlayer.id;
+  const currentTurnPlayer = players.find((p) => p.id === room.current_turn_player_id);
   const opponents = players.filter((p) => p.id !== currentPlayer.id);
-  const myCards = allCards.filter((c) => currentPlayer.hand.includes(c.id));
+
+  // Cartes en main triées par famille puis par ID
+  const myCards = useMemo(() => {
+    const cards = allCards.filter((c) => currentPlayer.hand.includes(c.id));
+    return cards.sort((a, b) => a.family_id.localeCompare(b.family_id) || a.id.localeCompare(b.id));
+  }, [allCards, currentPlayer.hand]);
+
+  const filteredCards = useMemo(() => {
+    if (activeFamilyFilter === 'all') return myCards;
+    return myCards.filter((c) => c.family_id === activeFamilyFilter);
+  }, [myCards, activeFamilyFilter]);
+
+  const myFamilyCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const c of myCards) {
+      counts[c.family_id] = (counts[c.family_id] || 0) + 1;
+    }
+    return counts;
+  }, [myCards]);
+
+  // Découpe automatiquement en 2 rangées si > 7 cartes pour tout voir sans scroll
+  const cardRows = useMemo(() => {
+    if (filteredCards.length <= 7) return [filteredCards];
+    const mid = Math.ceil(filteredCards.length / 2);
+    return [filteredCards.slice(0, mid), filteredCards.slice(mid)];
+  }, [filteredCards]);
 
   const missingCardsInFamily = useMemo(() => {
     return allCards.filter(
@@ -109,140 +141,345 @@ export function GameBoard({ room, players, currentPlayer, families, allCards }: 
 
     setSearchText('');
     setSelectedCardId('');
+    setIsAskModalOpen(false);
+  };
+
+  // Rendu d'une rangée de cartes en éventail
+  const renderFanRow = (rowCards: Card[], rowIndex: number) => {
+    const count = rowCards.length;
+    const mid = (count - 1) / 2;
+
+    return (
+      <div
+        key={rowIndex}
+        className="relative flex justify-center items-end w-full"
+        style={{ height: cardRows.length > 1 ? '120px' : '140px' }}
+      >
+        {rowCards.map((card, i) => {
+          const fam = families.find((f) => f.id === card.family_id);
+          const offset = i - mid; // négatif à gauche, positif à droite
+          const isSelected = selectedInHandId === card.id;
+
+          // Angle et arc de cercle façon main de cartes
+          const maxAngle = count <= 4 ? 10 : count <= 6 ? 14 : 18;
+          const rotate = isSelected ? 0 : count > 1 ? (offset / Math.max(mid, 1)) * maxAngle : 0;
+          const arcY = isSelected ? -28 : Math.abs(offset) * Math.abs(offset) * (count <= 5 ? 3.5 : 2.2);
+
+          // Chevauchement horizontal adaptatif pour que toute la rangée tienne à l'écran
+          const overlapPx = count <= 2 ? 0 : count <= 4 ? -18 : count <= 5 ? -28 : count <= 6 ? -36 : -44;
+
+          return (
+            <div
+              key={card.id}
+              onClick={() => {
+                if (isSelected) {
+                  setZoomedCard(card);
+                } else {
+                  setSelectedInHandId(card.id);
+                }
+              }}
+              style={{
+                width: '88px',
+                height: '130px',
+                maxHeight: '28vh', // reste compact même en mode paysage !
+                marginLeft: i === 0 ? '0px' : `${overlapPx}px`,
+                transform: `translateY(${arcY}px) rotate(${rotate}deg) scale(${isSelected ? 1.12 : 1})`,
+                zIndex: isSelected ? 50 : i + 1,
+                borderColor: fam?.color || '#3b82f6',
+              }}
+              className={`relative flex-shrink-0 w-[96px] h-[142px] bg-white text-slate-900 rounded-xl shadow-[0_6px_18px_rgba(0,0,0,0.45)] border-2 overflow-hidden transition-all duration-200 ease-out origin-bottom cursor-pointer ${
+                isSelected ? 'ring-2 ring-amber-400 shadow-amber-400/30' : ''
+              }`}
+            >
+              {card.image_url ? (
+                <img
+                  src={`/images/${card.image_url}`}
+                  alt={card.title}
+                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                  className="bg-slate-50 pointer-events-none"
+                />
+              ) : (
+                <div className="p-2 flex flex-col justify-between h-full">
+                  <span
+                    className="text-[9px] font-black uppercase leading-tight"
+                    style={{ color: fam?.color || '#3b82f6' }}
+                  >
+                    {fam?.name}
+                  </span>
+                  <p className="font-bold text-[10px] text-slate-800 leading-tight">{card.title}</p>
+                </div>
+              )}
+
+              {/* Petit badge loupe quand la carte est levée */}
+              {isSelected && (
+                <div className="absolute top-1 right-1 bg-slate-900/75 text-white p-1 rounded-full">
+                  <ZoomIn size={12} />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
   };
 
   return (
-    <div className="max-w-lg mx-auto p-4 space-y-4">
-      <div className="flex justify-between items-center bg-white p-3 rounded-xl shadow">
-        <span className={`font-bold ${isMyTurn ? 'text-green-600' : 'text-gray-500'}`}>
-          {isMyTurn ? "C'est à ton tour !" : 'Tour en cours...'}
-        </span>
-        <span className="text-sm bg-gray-100 px-3 py-1 rounded-full">
-          Pioche : {room.draw_pile.length}
-        </span>
-      </div>
-
-      {room.last_action && (
+    <div
+      onClick={(e) => {
+        // Taper sur le tapis repose la carte levée
+        if (e.target === e.currentTarget) setSelectedInHandId(null);
+      }}
+      className="fixed inset-0 bg-gradient-to-b from-slate-900 via-emerald-950 to-slate-950 text-white flex flex-col justify-between overflow-hidden select-none"
+    >
+      {/* 1. HEADER COMPACT */}
+      <div className="px-3 pt-3 pb-1 flex items-center justify-between gap-2">
         <div
-          className={`p-3 rounded-xl text-sm font-medium ${
-            room.last_action.type === 'success'
-              ? 'bg-green-100 text-green-800'
-              : room.last_action.type === 'miss'
-              ? 'bg-orange-100 text-orange-800'
-              : 'bg-blue-100 text-blue-800'
+          className={`px-3 py-1.5 rounded-full text-xs font-extrabold tracking-wide flex items-center gap-1.5 shadow ${
+            isMyTurn
+              ? 'bg-emerald-500 text-slate-950 animate-pulse'
+              : 'bg-white/10 text-slate-200 backdrop-blur'
           }`}
         >
-          {room.last_action.text}
+          {isMyTurn ? "C'EST À TOI !" : `Tour de ${currentTurnPlayer?.name || '...'}`}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="bg-white/10 backdrop-blur px-2.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1">
+            <CheckCircle2 size={14} className="text-amber-400" />
+            {currentPlayer.completed_families.length}
+          </div>
+          <div className="bg-white/10 backdrop-blur px-2.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1">
+            <Layers size={14} className="text-sky-300" />
+            {room.draw_pile.length}
+          </div>
+          <button
+            onClick={() => {
+              if (confirm('Quitter la partie en cours ?')) onLeave();
+            }}
+            title="Quitter la partie"
+            className="bg-red-500/20 hover:bg-red-500/40 text-red-200 p-1.5 rounded-full transition"
+          >
+            <LogOut size={14} />
+          </button>
+        </div>
+      </div>
+
+      {/* 2. ADVERSAIRES */}
+      <div className="px-3 py-1 flex gap-2 overflow-x-auto no-scrollbar">
+        {opponents.map((opp) => {
+          const isTheirTurn = room.current_turn_player_id === opp.id;
+          return (
+            <button
+              key={opp.id}
+              onClick={() => {
+                if (isMyTurn) {
+                  setTargetPlayerId(opp.id);
+                  setIsAskModalOpen(true);
+                }
+              }}
+              className={`min-w-[88px] flex-shrink-0 p-2 rounded-2xl border transition active:scale-95 text-left ${
+                isTheirTurn
+                  ? 'bg-amber-500/20 border-amber-400 shadow-lg shadow-amber-500/10'
+                  : 'bg-white/10 border-white/10 backdrop-blur'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-xs truncate max-w-[56px]">{opp.name}</span>
+                <Users size={11} className="opacity-60" />
+              </div>
+              <div className="flex items-center justify-between mt-1">
+                <span className="text-[11px] font-semibold text-sky-200">{opp.hand.length} 🃏</span>
+                <span className="text-[11px] font-bold text-amber-300">
+                  {opp.completed_families.length} fam.
+                </span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 3. CENTRE DU TAPIS : Action & bouton Demander */}
+      <div
+        onClick={() => setSelectedInHandId(null)}
+        className="px-4 py-1 flex-1 flex flex-col items-center justify-center min-h-0"
+      >
+        {room.last_action ? (
+          <div
+            className={`w-full max-w-sm px-3.5 py-2.5 rounded-2xl text-center text-xs font-semibold shadow-xl border backdrop-blur ${
+              room.last_action.type === 'success'
+                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-100'
+                : room.last_action.type === 'miss'
+                ? 'bg-orange-500/20 border-orange-400/50 text-orange-100'
+                : 'bg-sky-500/20 border-sky-400/50 text-sky-100'
+            }`}
+          >
+            {room.last_action.text}
+          </div>
+        ) : (
+          <p className="text-white/40 text-xs">En attente de la première action...</p>
+        )}
+
+        {isMyTurn && (
+          <button
+            onClick={() => setIsAskModalOpen(true)}
+            className="mt-3 px-6 py-2.5 bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black rounded-full shadow-lg shadow-orange-500/30 active:scale-95 transition text-xs tracking-wide uppercase"
+          >
+            Demander une carte
+          </button>
+        )}
+      </div>
+
+      {/* 4. MA MAIN EN ÉVENTAIL (100 % visible sans scroll) */}
+      <div className="flex-shrink-0 bg-slate-950/50 backdrop-blur-sm border-t border-white/10 pt-2 pb-5 px-2">
+        {/* Filtres rapides par famille */}
+        <div className="px-1 pb-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <button
+            onClick={() => {
+              setActiveFamilyFilter('all');
+              setSelectedInHandId(null);
+            }}
+            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold flex-shrink-0 transition ${
+              activeFamilyFilter === 'all'
+                ? 'bg-white text-slate-900'
+                : 'bg-white/10 text-slate-300'
+            }`}
+          >
+            Toutes ({myCards.length})
+          </button>
+          {families
+            .filter((f) => myFamilyCounts[f.id])
+            .map((fam) => (
+              <button
+                key={fam.id}
+                onClick={() => {
+                  setActiveFamilyFilter(fam.id);
+                  setSelectedInHandId(null);
+                }}
+                className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold flex-shrink-0 flex items-center gap-1 transition ${
+                  activeFamilyFilter === fam.id
+                    ? 'bg-white text-slate-900'
+                    : 'bg-white/10 text-slate-200'
+                }`}
+              >
+                <span
+                  className="w-2 h-2 rounded-full"
+                  style={{ backgroundColor: fam.color || '#3b82f6' }}
+                />
+                {fam.name.split(' ')[0]} ({myFamilyCounts[fam.id]})
+              </button>
+            ))}
+        </div>
+
+        {/* Éventail(s) */}
+        <div className="flex flex-col items-center justify-end -space-y-4">
+          {cardRows.map((row, idx) => renderFanRow(row, idx))}
+        </div>
+      </div>
+
+      {/* 5. ZOOM SUR UNE CARTE */}
+      {zoomedCard && (
+        <div
+          onClick={() => setZoomedCard(null)}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-6"
+        >
+          <div className="relative max-w-xs w-full bg-white rounded-3xl overflow-hidden shadow-2xl">
+            <button
+              onClick={() => setZoomedCard(null)}
+              className="absolute top-3 right-3 bg-black/60 text-white p-1.5 rounded-full"
+            >
+              <X size={20} />
+            </button>
+            {zoomedCard.image_url ? (
+              <img
+                src={`/images/${zoomedCard.image_url}`}
+                alt={zoomedCard.title}
+                className="w-full h-auto object-contain"
+              />
+            ) : (
+              <div className="p-6 text-slate-900">
+                <h3 className="text-lg font-black">{zoomedCard.title}</h3>
+                {zoomedCard.hint && <p className="text-sm text-slate-600 mt-2">{zoomedCard.hint}</p>}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        {opponents.map((opp) => (
-          <div key={opp.id} className="min-w-[110px] p-2 bg-white rounded-xl shadow text-center">
-            <p className="font-bold text-sm truncate">{opp.name}</p>
-            <p className="text-xs text-gray-500">{opp.hand.length} cartes</p>
-            <p className="text-xs text-blue-600 font-semibold">
-              {opp.completed_families.length} fam.
-            </p>
-          </div>
-        ))}
-      </div>
+      {/* 6. TIROIR DE DEMANDE (Bottom Sheet tactile) */}
+      {isAskModalOpen && isMyTurn && (
+        <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs flex items-end justify-center">
+          <div className="w-full max-w-md bg-white text-slate-900 rounded-t-3xl p-5 space-y-3 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-black text-lg text-slate-900">Demander une carte</h3>
+              <button
+                onClick={() => setIsAskModalOpen(false)}
+                className="p-1.5 bg-slate-100 rounded-full text-slate-600"
+              >
+                <X size={18} />
+              </button>
+            </div>
 
-      {isMyTurn && (
-        <div className="bg-white p-4 rounded-xl shadow space-y-3 border-2 border-blue-500">
-          <h3 className="font-bold text-gray-800">Demander une carte</h3>
-
-          <select
-            className="w-full p-2 border rounded-lg"
-            value={targetPlayerId}
-            onChange={(e) => setTargetPlayerId(e.target.value)}
-          >
-            <option value="">1. Choisir un adversaire</option>
-            {opponents.map((opp) => (
-              <option key={opp.id} value={opp.id}>
-                {opp.name} ({opp.hand.length} cartes)
-              </option>
-            ))}
-          </select>
-
-          <select
-            className="w-full p-2 border rounded-lg"
-            value={selectedFamilyId}
-            onChange={(e) => setSelectedFamilyId(e.target.value)}
-          >
-            <option value="">2. Choisir une famille</option>
-            {families.map((fam) => (
-              <option key={fam.id} value={fam.id}>
-                {fam.name}
-              </option>
-            ))}
-          </select>
-
-          {selectedFamilyId && room.mode !== 'expert' && (
             <select
-              className="w-full p-2 border rounded-lg"
-              value={selectedCardId}
-              onChange={(e) => setSelectedCardId(e.target.value)}
+              className="w-full p-3 bg-slate-100 rounded-xl font-medium text-sm border-none"
+              value={targetPlayerId}
+              onChange={(e) => setTargetPlayerId(e.target.value)}
             >
-              <option value="">3. Choisir le signe</option>
-              {missingCardsInFamily.map((card) => (
-                <option key={card.id} value={card.id}>
-                  {card.title}
+              <option value="">1. Choisir un adversaire</option>
+              {opponents.map((opp) => (
+                <option key={opp.id} value={opp.id}>
+                  {opp.name} ({opp.hand.length} cartes)
                 </option>
               ))}
             </select>
-          )}
 
-          {selectedFamilyId && room.mode === 'expert' && (
-            <input
-              type="text"
-              placeholder="3. Tape le nom du signe..."
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              className="w-full p-2 border rounded-lg"
-            />
-          )}
+            <select
+              className="w-full p-3 bg-slate-100 rounded-xl font-medium text-sm border-none"
+              value={selectedFamilyId}
+              onChange={(e) => setSelectedFamilyId(e.target.value)}
+            >
+              <option value="">2. Choisir une famille</option>
+              {families.map((fam) => (
+                <option key={fam.id} value={fam.id}>
+                  {fam.name}
+                </option>
+              ))}
+            </select>
 
-          <button
-            onClick={handleAsk}
-            disabled={!targetPlayerId || !selectedFamilyId}
-            className="w-full py-2.5 bg-blue-600 text-white font-bold rounded-lg disabled:opacity-50"
-          >
-            Demander !
-          </button>
+            {selectedFamilyId && room.mode !== 'expert' && (
+              <select
+                className="w-full p-3 bg-slate-100 rounded-xl font-medium text-sm border-none"
+                value={selectedCardId}
+                onChange={(e) => setSelectedCardId(e.target.value)}
+              >
+                <option value="">3. Choisir le signe</option>
+                {missingCardsInFamily.map((card) => (
+                  <option key={card.id} value={card.id}>
+                    {card.title}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {selectedFamilyId && room.mode === 'expert' && (
+              <input
+                type="text"
+                placeholder="3. Tape le nom du signe..."
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                className="w-full p-3 bg-slate-100 rounded-xl font-medium text-sm border-none"
+              />
+            )}
+
+            <button
+              onClick={handleAsk}
+              disabled={!targetPlayerId || !selectedFamilyId}
+              className="w-full py-3.5 bg-emerald-600 text-white font-black rounded-xl shadow-lg disabled:opacity-40 uppercase tracking-wide text-sm"
+            >
+              Valider la demande
+            </button>
+          </div>
         </div>
       )}
-
-<div>
-        <h3 className="font-bold text-gray-700 mb-2">
-          Ma main ({myCards.length} cartes) — Familles posées : {currentPlayer.completed_families.length}
-        </h3>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          {myCards.map((card) => {
-            const fam = families.find((f) => f.id === card.family_id);
-            return (
-              <div
-                key={card.id}
-                className="bg-white rounded-xl shadow p-2.5 border-t-4 flex flex-col justify-between"
-                style={{ borderTopColor: fam?.color || '#3b82f6' }}
-              >
-                {/* 👇 AJOUTE LE BLOC ICI 👇 */}
-                {card.image_url && (
-                  <img
-                    src={`/images/${card.image_url}`}
-                    alt={card.title}
-                    className="w-full h-24 object-cover rounded-lg mb-2"
-                  />
-                )}
-
-                <span className="text-[10px] font-bold uppercase text-gray-400">{fam?.name}</span>
-                <p className="font-bold text-sm text-gray-800 mt-1">{card.title}</p>
-                {card.hint && <p className="text-[11px] text-gray-500 mt-2">{card.hint}</p>}
-              </div>
-            );
-          })}
-        </div>
-      </div>
     </div>
   );
 }

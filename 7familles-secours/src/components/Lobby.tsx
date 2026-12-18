@@ -22,8 +22,7 @@ export function Lobby({ room, players, currentPlayer, allCards }: LobbyProps) {
   };
 
   const startGame = async () => {
-    if (players.length < 2) return alert('Il faut au moins 2 joueurs.');
-    const deck = shuffle(allCards.map((c) => c.id));
+  if (players.length < 2 && !import.meta.env.DEV) return alert('Il faut au moins 2 joueurs.');    const deck = shuffle(allCards.map((c) => c.id));
     const cardsPerPlayer = players.length <= 4 ? 7 : 6;
 
     for (let i = 0; i < players.length; i++) {
@@ -41,6 +40,18 @@ export function Lobby({ room, players, currentPlayer, allCards }: LobbyProps) {
         last_action: { text: 'La partie commence ! Bonne chance.', type: 'info' },
       })
       .eq('id', room.id);
+  };
+  const addBotPlayer = async () => {
+    if (players.length >= 6) return;
+    const botNames = ['Alice (Bot)', 'Lucas (Bot)', 'Emma (Bot)', 'Léo (Bot)', 'Chloé (Bot)'];
+    const botName = botNames[(players.length - 1) % botNames.length];
+
+    await supabase.from('players').insert({
+      room_id: room.id,
+      name: botName,
+      seat_order: players.length,
+      is_host: false,
+    });
   };
 
   return (
@@ -89,11 +100,20 @@ export function Lobby({ room, players, currentPlayer, allCards }: LobbyProps) {
               <option value="expert">Expert (Saisie libre)</option>
             </select>
           </div>
+          {import.meta.env.DEV && players.length < 6 && (
+            <button
+              onClick={addBotPlayer}
+              className="w-full py-2 border-2 border-dashed border-emerald-400 text-emerald-700 font-bold rounded-xl text-sm hover:bg-emerald-50"
+            >
+              + Ajouter un joueur fictif (Local)
+            </button>
+          )}
           <button
             onClick={startGame}
-            disabled={players.length < 2}
+            disabled={players.length < 2 && !import.meta.env.DEV}
             className="w-full py-3 bg-blue-600 text-white font-bold rounded-xl flex items-center justify-center gap-2 disabled:opacity-50"
           >
+          
             <Play size={20} /> Lancer la partie
           </button>
         </div>

@@ -152,12 +152,14 @@ export default function App() {
     setPlayers([...(existingPlayers || []), newPlayer]);
   };
 
-  const leaveRoom = () => {
+const leaveRoom = () => {
     localStorage.removeItem('7fam_room_id');
     localStorage.removeItem('7fam_player_id');
     setRoom(null);
     setCurrentPlayer(null);
     setPlayers([]);
+    // Nettoie aussi ?room=XXXX dans l'URL si tu es venu via un QR Code !
+    window.history.replaceState({}, '', window.location.pathname);
   };
 
   if (view === 'admin') {
@@ -170,32 +172,58 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-100 py-8 px-4">
-      {!room || !currentPlayer ? (
-        <div className="max-w-md mx-auto p-6 bg-white rounded-2xl shadow-lg space-y-5">
-          <h1 className="text-2xl font-black text-center text-blue-700">7 Familles Secours</h1>
+{!room || !currentPlayer ? (
+        <div className="max-w-md mx-auto p-6 bg-white rounded-3xl shadow-2xl border-t-4 border-sss-gold space-y-5">
+          {/* En-tête avec le logo rond transparent */}
+          <div className="text-center space-y-2">
+            <img
+              src="/logo-sss.png"
+              alt="Sauveteurs Secouristes de la Seine"
+              className="w-24 h-24 mx-auto drop-shadow-md"
+            />
+            <h1 className="text-2xl font-black text-sss-navy tracking-tight">
+              7 Familles Secours
+            </h1>
+            <p className="text-[11px] font-bold uppercase tracking-widest text-sss-blue">
+              Secourir • Sauver • Soutenir
+            </p>
+          </div>
+
           <input
             type="text"
             placeholder="Ton prénom"
             value={playerName}
             onChange={(e) => setPlayerName(e.target.value)}
-            className="w-full p-3 border rounded-xl"
+            className="w-full p-3 bg-sss-surface border border-slate-300 rounded-xl text-sss-navy-dark placeholder:text-slate-500 font-medium focus:outline-none focus:ring-2 focus:ring-sss-gold"
           />
-          <button onClick={createRoom} className="w-full py-3 bg-blue-600 text-white font-bold rounded-xl">
+
+          <button
+            onClick={createRoom}
+            className="w-full py-3 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl shadow-md transition uppercase tracking-wide text-sm"
+          >
             Créer une nouvelle partie
           </button>
-          <div className="border-t pt-4 space-y-3">
+
+          <div className="border-t border-slate-200 pt-4 space-y-3">
             <input
               type="text"
               placeholder="Code salle (ex: A7K9)"
               value={roomCodeInput}
               onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
-              className="w-full p-3 border rounded-xl uppercase"
+              className="w-full p-3 bg-sss-surface border border-slate-300 rounded-xl uppercase text-sss-navy-dark placeholder:text-slate-500 font-bold tracking-widest text-center focus:outline-none focus:ring-2 focus:ring-sss-blue"
             />
-            <button onClick={joinRoom} className="w-full py-3 bg-gray-800 text-white font-bold rounded-xl">
+            <button
+              onClick={joinRoom}
+              className="w-full py-3 bg-sss-navy hover:bg-sss-navy-dark text-white font-bold rounded-xl shadow-md transition uppercase tracking-wide text-sm"
+            >
               Rejoindre la partie
             </button>
           </div>
-          <button onClick={() => setView('admin')} className="w-full text-xs text-gray-400 underline">
+
+          <button
+            onClick={() => setView('admin')}
+            className="w-full text-xs text-slate-500 hover:text-sss-navy underline transition"
+          >
             Accès Administration (Import JSON)
           </button>
         </div>
@@ -210,6 +238,7 @@ export default function App() {
               currentPlayer={currentPlayer}
               families={families}
               allCards={allCards}
+              onLeave={leaveRoom}
             />
           )}
           <div className="text-center">
