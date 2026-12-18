@@ -103,6 +103,7 @@ export function GameBoard({
 
   const closeAskModal = () => {
     setIsAskModalOpen(false);
+    setSelectedFamilyId('');
     setSelectedCardId('');
     setSearchText('');
     setQcmOptions([]);
