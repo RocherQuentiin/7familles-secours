@@ -41,6 +41,7 @@ export function GameBoard({
   const [zoomedCard, setZoomedCard] = useState<Card | null>(null);
   const [activeFamilyFilter, setActiveFamilyFilter] = useState<string>('all');
   const [infoTab, setInfoTab] = useState<'rules' | 'help' | 'about' | null>(null);
+  const [qcmOptions, setQcmOptions] = useState<Card[]>([]);
 
   const isMyTurn = room.current_turn_player_id === currentPlayer.id;
   const currentTurnPlayer = players.find((p) => p.id === room.current_turn_player_id);
@@ -78,6 +79,35 @@ export function GameBoard({
     );
   }, [selectedFamilyId, allCards, currentPlayer.hand]);
 
+  // Génère les 6 propositions QCM une seule fois lors du choix de la famille
+  const generateQcmOptions = (familyId: string) => {
+    if (room.mode !== 'qcm' || !familyId) {
+      setQcmOptions([]);
+      return;
+    }
+
+    const shuffleLocal = <T,>(arr: T[]) => [...arr].sort(() => Math.random() - 0.5);
+    const missing = allCards.filter(
+      (c) => c.family_id === familyId && !currentPlayer.hand.includes(c.id)
+    );
+    const realCards = shuffleLocal(missing).slice(0, 3);
+    const intrusPool = allCards.filter(
+      (c) =>
+        c.family_id !== familyId &&
+        !realCards.some((r) => r.title.toLowerCase() === c.title.toLowerCase())
+    );
+    const intrusCards = shuffleLocal(intrusPool).slice(0, Math.max(0, 6 - realCards.length));
+
+    setQcmOptions(shuffleLocal([...realCards, ...intrusCards]));
+  };
+
+  const closeAskModal = () => {
+    setIsAskModalOpen(false);
+    setSelectedCardId('');
+    setSearchText('');
+    setQcmOptions([]);
+  };
+
   const handleAsk = async () => {
     if (!targetPlayerId || !selectedFamilyId) return;
     const targetPlayer = players.find((p) => p.id === targetPlayerId);
@@ -97,7 +127,28 @@ export function GameBoard({
     }
 
     if (!askedCard) {
-      return alert("Aucun signe correspondant trouvé. Vérifie l'orthographe !");
+      return alert("Aucun signe correspondant trouvé. Vérifie ton choix ou l'orthographe !");
+    }
+
+    // Mode QCM : si le joueur choisit un intrus, il passe son tour !
+    if (room.mode === 'qcm' && askedCard.family_id !== selectedFamilyId) {
+      const fam = families.find((f) => f.id === selectedFamilyId);
+      const nextSeat = (currentPlayer.seat_order + 1) % players.length;
+      const nextPlayer = players.find((p) => p.seat_order === nextSeat);
+
+      await supabase
+        .from('rooms')
+        .update({
+          current_turn_player_id: nextPlayer?.id || players[0].id,
+          last_action: {
+            text: `Erreur ! "${askedCard.title}" n'appartient pas à "${fam?.name || 'cette famille'}". ${currentPlayer.name} passe son tour !`,
+            type: 'miss',
+          },
+        })
+        .eq('id', room.id);
+
+      closeAskModal();
+      return;
     }
 
     const hasCard = targetPlayer.hand.includes(askedCard.id);
@@ -164,9 +215,7 @@ export function GameBoard({
         .eq('id', room.id);
     }
 
-    setSearchText('');
-    setSelectedCardId('');
-    setIsAskModalOpen(false);
+    closeAskModal();
   };
 
   // Rendu d'une rangée de cartes en éventail
@@ -442,7 +491,7 @@ export function GameBoard({
             <div className="flex items-center justify-between">
               <h3 className="font-black text-lg text-sss-navy">Demander une carte</h3>
               <button
-                onClick={() => setIsAskModalOpen(false)}
+                onClick={closeAskModal}
                 className="p-1.5 bg-slate-100 rounded-full text-slate-600"
               >
                 <X size={18} />
@@ -465,7 +514,12 @@ export function GameBoard({
             <select
               className="w-full p-3 bg-sss-surface rounded-xl font-medium text-sm border border-slate-300"
               value={selectedFamilyId}
-              onChange={(e) => setSelectedFamilyId(e.target.value)}
+              onChange={(e) => {
+                const famId = e.target.value;
+                setSelectedFamilyId(famId);
+                setSelectedCardId('');
+                generateQcmOptions(famId);
+              }}
             >
               <option value="">2. Choisir une famille</option>
               {families.map((fam) => (
@@ -475,7 +529,7 @@ export function GameBoard({
               ))}
             </select>
 
-            {selectedFamilyId && room.mode !== 'expert' && (
+            {selectedFamilyId && room.mode === 'easy' && (
               <select
                 className="w-full p-3 bg-sss-surface rounded-xl font-medium text-sm border border-slate-300"
                 value={selectedCardId}
@@ -488,6 +542,33 @@ export function GameBoard({
                   </option>
                 ))}
               </select>
+            )}
+
+            {selectedFamilyId && room.mode === 'qcm' && (
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-slate-600">
+                  3. Trouve un signe de cette famille (un intrus = tour passé !) :
+                </p>
+                <div className="grid grid-cols-1 gap-1.5 max-h-48 overflow-y-auto">
+                  {qcmOptions.map((card) => {
+                    const isPicked = selectedCardId === card.id;
+                    return (
+                      <button
+                        key={card.id}
+                        type="button"
+                        onClick={() => setSelectedCardId(card.id)}
+                        className={`w-full text-left px-3 py-2 rounded-xl border text-xs font-semibold transition ${
+                          isPicked
+                            ? 'bg-sss-navy text-white border-sss-navy shadow'
+                            : 'bg-sss-surface text-sss-navy-dark border-slate-200 hover:border-sss-gold'
+                        }`}
+                      >
+                        {card.title}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
 
             {selectedFamilyId && room.mode === 'expert' && (
