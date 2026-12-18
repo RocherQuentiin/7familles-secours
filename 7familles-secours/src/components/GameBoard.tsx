@@ -3,7 +3,17 @@ import Fuse from 'fuse.js';
 import { supabase } from '../lib/supabase';
 import type { Card, Family, Player, Room } from '../types';
 import { checkCompletedFamilies } from '../lib/gameLogic';
-import { Layers, X, CheckCircle2, Users, ZoomIn, LogOut } from 'lucide-react';
+import {
+  Layers,
+  X,
+  CheckCircle2,
+  Users,
+  ZoomIn,
+  LogOut,
+  HelpCircle,
+  BookOpen,
+} from 'lucide-react';
+import { InfoModal } from './InfoModal';
 
 interface GameBoardProps {
   room: Room;
@@ -14,7 +24,14 @@ interface GameBoardProps {
   onLeave: () => void;
 }
 
-export function GameBoard({ room, players, currentPlayer, families, allCards, onLeave }: GameBoardProps) {
+export function GameBoard({
+  room,
+  players,
+  currentPlayer,
+  families,
+  allCards,
+  onLeave,
+}: GameBoardProps) {
   const [targetPlayerId, setTargetPlayerId] = useState<string>('');
   const [selectedFamilyId, setSelectedFamilyId] = useState<string>('');
   const [selectedCardId, setSelectedCardId] = useState<string>('');
@@ -23,6 +40,7 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
   const [selectedInHandId, setSelectedInHandId] = useState<string | null>(null);
   const [zoomedCard, setZoomedCard] = useState<Card | null>(null);
   const [activeFamilyFilter, setActiveFamilyFilter] = useState<string>('all');
+  const [infoTab, setInfoTab] = useState<'rules' | 'help' | 'about' | null>(null);
 
   const isMyTurn = room.current_turn_player_id === currentPlayer.id;
   const currentTurnPlayer = players.find((p) => p.id === room.current_turn_player_id);
@@ -85,6 +103,7 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
     const hasCard = targetPlayer.hand.includes(askedCard.id);
 
     if (hasCard) {
+      // Succès : transfert de la carte et le joueur rejoue
       const newTargetHand = targetPlayer.hand.filter((id) => id !== askedCard!.id);
       const rawMyHand = [...currentPlayer.hand, askedCard.id];
       const { completedFamilyIds, newHand } = checkCompletedFamilies(rawMyHand, allCards);
@@ -108,6 +127,7 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
         })
         .eq('id', room.id);
     } else {
+      // Échec : pioche (avec gestion de la "Bonne pioche" !)
       const newDrawPile = [...room.draw_pile];
       const drawnCardId = newDrawPile.shift();
       let newMyHand = [...currentPlayer.hand];
@@ -123,6 +143,7 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
         })
         .eq('id', currentPlayer.id);
 
+      const isGoodDraw = drawnCardId === askedCard.id;
       const nextSeat = (currentPlayer.seat_order + 1) % players.length;
       const nextPlayer = players.find((p) => p.seat_order === nextSeat);
 
@@ -130,10 +151,14 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
         .from('rooms')
         .update({
           draw_pile: newDrawPile,
-          current_turn_player_id: nextPlayer?.id || players[0].id,
+          current_turn_player_id: isGoodDraw
+            ? currentPlayer.id
+            : nextPlayer?.id || players[0].id,
           last_action: {
-            text: `${currentPlayer.name} a demandé "${askedCard.title}" à ${targetPlayer.name}... Pioche !`,
-            type: 'miss',
+            text: isGoodDraw
+              ? `Bonne pioche ! ${currentPlayer.name} a pioché "${askedCard.title}" et rejoue !`
+              : `${currentPlayer.name} a demandé "${askedCard.title}" à ${targetPlayer.name}... Pioche !`,
+            type: isGoodDraw ? 'success' : 'miss',
           },
         })
         .eq('id', room.id);
@@ -157,15 +182,12 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
       >
         {rowCards.map((card, i) => {
           const fam = families.find((f) => f.id === card.family_id);
-          const offset = i - mid; // négatif à gauche, positif à droite
+          const offset = i - mid;
           const isSelected = selectedInHandId === card.id;
 
-          // Angle et arc de cercle façon main de cartes
           const maxAngle = count <= 4 ? 10 : count <= 6 ? 14 : 18;
           const rotate = isSelected ? 0 : count > 1 ? (offset / Math.max(mid, 1)) * maxAngle : 0;
           const arcY = isSelected ? -28 : Math.abs(offset) * Math.abs(offset) * (count <= 5 ? 3.5 : 2.2);
-
-          // Chevauchement horizontal adaptatif pour que toute la rangée tienne à l'écran
           const overlapPx = count <= 2 ? 0 : count <= 4 ? -18 : count <= 5 ? -28 : count <= 6 ? -36 : -44;
 
           return (
@@ -181,15 +203,15 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
               style={{
                 width: '88px',
                 height: '130px',
-                maxHeight: '28vh', // reste compact même en mode paysage !
+                maxHeight: '28vh',
                 marginLeft: i === 0 ? '0px' : `${overlapPx}px`,
                 transform: `translateY(${arcY}px) rotate(${rotate}deg) scale(${isSelected ? 1.12 : 1})`,
                 zIndex: isSelected ? 50 : i + 1,
-                borderColor: fam?.color || '#3b82f6',
+                borderColor: card.image_url ? 'transparent' : fam?.color || '#3b82f6',
               }}
-              className={`relative flex-shrink-0 w-[96px] h-[142px] bg-white text-slate-900 rounded-xl shadow-[0_6px_18px_rgba(0,0,0,0.45)] border-2 overflow-hidden transition-all duration-200 ease-out origin-bottom cursor-pointer ${
-                isSelected ? 'ring-2 ring-amber-400 shadow-amber-400/30' : ''
-              }`}
+              className={`relative flex-shrink-0 rounded-xl shadow-[0_6px_18px_rgba(0,0,0,0.45)] overflow-hidden transition-all duration-200 ease-out origin-bottom cursor-pointer ${
+                card.image_url ? 'bg-transparent' : 'bg-white text-slate-900 border-2'
+              } ${isSelected ? 'ring-2 ring-sss-gold shadow-sss-gold/30' : ''}`}
             >
               {card.image_url ? (
                 <img
@@ -210,7 +232,6 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
                 </div>
               )}
 
-              {/* Petit badge loupe quand la carte est levée */}
               {isSelected && (
                 <div className="absolute top-1 right-1 bg-slate-900/75 text-white p-1 rounded-full">
                   <ZoomIn size={12} />
@@ -226,26 +247,25 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
   return (
     <div
       onClick={(e) => {
-        // Taper sur le tapis repose la carte levée
         if (e.target === e.currentTarget) setSelectedInHandId(null);
       }}
-      className="fixed inset-0 bg-gradient-to-b from-slate-900 via-emerald-950 to-slate-950 text-white flex flex-col justify-between overflow-hidden select-none"
+      className="fixed inset-0 bg-gradient-to-b from-sss-navy-dark via-sss-navy to-sss-navy-dark text-white flex flex-col justify-between overflow-hidden select-none"
     >
       {/* 1. HEADER COMPACT */}
       <div className="px-3 pt-3 pb-1 flex items-center justify-between gap-2">
         <div
           className={`px-3 py-1.5 rounded-full text-xs font-extrabold tracking-wide flex items-center gap-1.5 shadow ${
             isMyTurn
-              ? 'bg-emerald-500 text-slate-950 animate-pulse'
+              ? 'bg-sss-gold text-sss-navy-dark animate-pulse'
               : 'bg-white/10 text-slate-200 backdrop-blur'
           }`}
         >
           {isMyTurn ? "C'EST À TOI !" : `Tour de ${currentTurnPlayer?.name || '...'}`}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <div className="bg-white/10 backdrop-blur px-2.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1">
-            <CheckCircle2 size={14} className="text-amber-400" />
+            <CheckCircle2 size={14} className="text-sss-gold" />
             {currentPlayer.completed_families.length}
           </div>
           <div className="bg-white/10 backdrop-blur px-2.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1">
@@ -253,11 +273,23 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
             {room.draw_pile.length}
           </div>
           <button
-            onClick={() => {
-              if (confirm('Quitter la partie en cours ?')) onLeave();
-            }}
+            onClick={() => setInfoTab('rules')}
+            title="Règles du jeu"
+            className="bg-white/10 hover:bg-white/20 text-white p-1.5 rounded-full transition"
+          >
+            <HelpCircle size={14} />
+          </button>
+          <button
+            onClick={() => setInfoTab('help')}
+            title="Carte Aide"
+            className="bg-white/10 hover:bg-white/20 text-white p-1.5 rounded-full transition"
+          >
+            <BookOpen size={14} />
+          </button>
+          <button
+            onClick={onLeave}
             title="Quitter la partie"
-            className="bg-red-500/20 hover:bg-red-500/40 text-red-200 p-1.5 rounded-full transition"
+            className="bg-sss-red/30 hover:bg-sss-red/50 text-red-100 p-1.5 rounded-full transition"
           >
             <LogOut size={14} />
           </button>
@@ -279,7 +311,7 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
               }}
               className={`min-w-[88px] flex-shrink-0 p-2 rounded-2xl border transition active:scale-95 text-left ${
                 isTheirTurn
-                  ? 'bg-amber-500/20 border-amber-400 shadow-lg shadow-amber-500/10'
+                  ? 'bg-sss-gold/20 border-sss-gold shadow-lg shadow-sss-gold/10'
                   : 'bg-white/10 border-white/10 backdrop-blur'
               }`}
             >
@@ -289,7 +321,7 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
               </div>
               <div className="flex items-center justify-between mt-1">
                 <span className="text-[11px] font-semibold text-sky-200">{opp.hand.length} 🃏</span>
-                <span className="text-[11px] font-bold text-amber-300">
+                <span className="text-[11px] font-bold text-sss-gold">
                   {opp.completed_families.length} fam.
                 </span>
               </div>
@@ -322,16 +354,15 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
         {isMyTurn && (
           <button
             onClick={() => setIsAskModalOpen(true)}
-            className="mt-3 px-6 py-2.5 bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black rounded-full shadow-lg shadow-orange-500/30 active:scale-95 transition text-xs tracking-wide uppercase"
+            className="mt-3 px-6 py-2.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-full shadow-lg shadow-black/20 active:scale-95 transition text-xs tracking-wide uppercase"
           >
             Demander une carte
           </button>
         )}
       </div>
 
-      {/* 4. MA MAIN EN ÉVENTAIL (100 % visible sans scroll) */}
-      <div className="flex-shrink-0 bg-slate-950/50 backdrop-blur-sm border-t border-white/10 pt-2 pb-5 px-2">
-        {/* Filtres rapides par famille */}
+      {/* 4. MA MAIN EN ÉVENTAIL */}
+      <div className="flex-shrink-0 bg-sss-navy-dark/70 backdrop-blur-sm border-t border-white/10 pt-2 pb-2 px-2">
         <div className="px-1 pb-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           <button
             onClick={() => {
@@ -340,7 +371,7 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
             }}
             className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold flex-shrink-0 transition ${
               activeFamilyFilter === 'all'
-                ? 'bg-white text-slate-900'
+                ? 'bg-white text-sss-navy-dark'
                 : 'bg-white/10 text-slate-300'
             }`}
           >
@@ -357,7 +388,7 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
                 }}
                 className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold flex-shrink-0 flex items-center gap-1 transition ${
                   activeFamilyFilter === fam.id
-                    ? 'bg-white text-slate-900'
+                    ? 'bg-white text-sss-navy-dark'
                     : 'bg-white/10 text-slate-200'
                 }`}
               >
@@ -370,7 +401,6 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
             ))}
         </div>
 
-        {/* Éventail(s) */}
         <div className="flex flex-col items-center justify-end -space-y-4">
           {cardRows.map((row, idx) => renderFanRow(row, idx))}
         </div>
@@ -382,10 +412,10 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
           onClick={() => setZoomedCard(null)}
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-6"
         >
-          <div className="relative max-w-xs w-full bg-white rounded-3xl overflow-hidden shadow-2xl">
+          <div className="relative max-w-xs w-full rounded-3xl overflow-hidden shadow-2xl">
             <button
               onClick={() => setZoomedCard(null)}
-              className="absolute top-3 right-3 bg-black/60 text-white p-1.5 rounded-full"
+              className="absolute top-3 right-3 bg-black/60 text-white p-1.5 rounded-full z-10"
             >
               <X size={20} />
             </button>
@@ -396,7 +426,7 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
                 className="w-full h-auto object-contain"
               />
             ) : (
-              <div className="p-6 text-slate-900">
+              <div className="p-6 bg-white text-slate-900">
                 <h3 className="text-lg font-black">{zoomedCard.title}</h3>
                 {zoomedCard.hint && <p className="text-sm text-slate-600 mt-2">{zoomedCard.hint}</p>}
               </div>
@@ -408,9 +438,9 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
       {/* 6. TIROIR DE DEMANDE (Bottom Sheet tactile) */}
       {isAskModalOpen && isMyTurn && (
         <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs flex items-end justify-center">
-          <div className="w-full max-w-md bg-white text-slate-900 rounded-t-3xl p-5 space-y-3 shadow-2xl">
+          <div className="w-full max-w-md bg-white text-sss-navy-dark rounded-t-3xl p-5 space-y-3 shadow-2xl border-t-4 border-sss-gold">
             <div className="flex items-center justify-between">
-              <h3 className="font-black text-lg text-slate-900">Demander une carte</h3>
+              <h3 className="font-black text-lg text-sss-navy">Demander une carte</h3>
               <button
                 onClick={() => setIsAskModalOpen(false)}
                 className="p-1.5 bg-slate-100 rounded-full text-slate-600"
@@ -420,7 +450,7 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
             </div>
 
             <select
-              className="w-full p-3 bg-slate-100 rounded-xl font-medium text-sm border-none"
+              className="w-full p-3 bg-sss-surface rounded-xl font-medium text-sm border border-slate-300"
               value={targetPlayerId}
               onChange={(e) => setTargetPlayerId(e.target.value)}
             >
@@ -433,7 +463,7 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
             </select>
 
             <select
-              className="w-full p-3 bg-slate-100 rounded-xl font-medium text-sm border-none"
+              className="w-full p-3 bg-sss-surface rounded-xl font-medium text-sm border border-slate-300"
               value={selectedFamilyId}
               onChange={(e) => setSelectedFamilyId(e.target.value)}
             >
@@ -447,7 +477,7 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
 
             {selectedFamilyId && room.mode !== 'expert' && (
               <select
-                className="w-full p-3 bg-slate-100 rounded-xl font-medium text-sm border-none"
+                className="w-full p-3 bg-sss-surface rounded-xl font-medium text-sm border border-slate-300"
                 value={selectedCardId}
                 onChange={(e) => setSelectedCardId(e.target.value)}
               >
@@ -466,19 +496,24 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
                 placeholder="3. Tape le nom du signe..."
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
-                className="w-full p-3 bg-slate-100 rounded-xl font-medium text-sm border-none"
+                className="w-full p-3 bg-sss-surface rounded-xl font-medium text-sm border border-slate-300"
               />
             )}
 
             <button
               onClick={handleAsk}
               disabled={!targetPlayerId || !selectedFamilyId}
-              className="w-full py-3.5 bg-emerald-600 text-white font-black rounded-xl shadow-lg disabled:opacity-40 uppercase tracking-wide text-sm"
+              className="w-full py-3.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl shadow-lg disabled:opacity-40 uppercase tracking-wide text-sm"
             >
               Valider la demande
             </button>
           </div>
         </div>
+      )}
+
+      {/* 7. MODALE RÈGLES / CARTE AIDE / À PROPOS */}
+      {infoTab && (
+        <InfoModal initialTab={infoTab} onClose={() => setInfoTab(null)} allCards={allCards} />
       )}
     </div>
   );
