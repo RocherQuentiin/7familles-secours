@@ -109,6 +109,68 @@ export function GameBoard({
     setQcmOptions([]);
   };
 
+  // Trouve le prochain joueur (en sautant ceux qui ont une main vide si la pioche est vide)
+  const getNextPlayer = (fromSeatOrder: number, canDraw: boolean) => {
+    const ordered = [...players].sort((a, b) => a.seat_order - b.seat_order);
+    const total = ordered.length;
+    for (let step = 1; step <= total; step++) {
+      const candidateSeat = (fromSeatOrder + step) % total;
+      const candidate = ordered.find((p) => p.seat_order === candidateSeat);
+      if (candidate && (candidate.hand.length > 0 || canDraw)) {
+        return candidate;
+      }
+    }
+    return ordered[0];
+  };
+
+  // Action quand c'est mon tour et que ma main est vide : piocher s'il reste de la pioche, sinon passer
+  const handleEmptyHandAction = async () => {
+    const hasDrawPile = room.draw_pile.length > 0;
+
+    if (hasDrawPile) {
+      const newDrawPile = [...room.draw_pile];
+      const drawnCardId = newDrawPile.shift();
+      const newMyHand = drawnCardId ? [...currentPlayer.hand, drawnCardId] : [...currentPlayer.hand];
+
+      const { completedFamilyIds, newHand } = checkCompletedFamilies(newMyHand, allCards);
+
+      await supabase
+        .from('players')
+        .update({
+          hand: newHand,
+          completed_families: [...currentPlayer.completed_families, ...completedFamilyIds],
+        })
+        .eq('id', currentPlayer.id);
+
+      const nextPlayer = getNextPlayer(currentPlayer.seat_order, newDrawPile.length > 0);
+
+      await supabase
+        .from('rooms')
+        .update({
+          draw_pile: newDrawPile,
+          current_turn_player_id: nextPlayer?.id || players[0].id,
+          last_action: {
+            text: `${currentPlayer.name} n'avait plus de cartes et a pioché.`,
+            type: 'miss',
+          },
+        })
+        .eq('id', room.id);
+    } else {
+      const nextPlayer = getNextPlayer(currentPlayer.seat_order, false);
+
+      await supabase
+        .from('rooms')
+        .update({
+          current_turn_player_id: nextPlayer?.id || players[0].id,
+          last_action: {
+            text: `${currentPlayer.name} n'a plus de cartes et passe son tour.`,
+            type: 'miss',
+          },
+        })
+        .eq('id', room.id);
+    }
+  };
+
   const handleAsk = async () => {
     if (!targetPlayerId || !selectedFamilyId) return;
     const targetPlayer = players.find((p) => p.id === targetPlayerId);
@@ -134,8 +196,7 @@ export function GameBoard({
     // Mode QCM : si le joueur choisit un intrus, il passe son tour !
     if (room.mode === 'qcm' && askedCard.family_id !== selectedFamilyId) {
       const fam = families.find((f) => f.id === selectedFamilyId);
-      const nextSeat = (currentPlayer.seat_order + 1) % players.length;
-      const nextPlayer = players.find((p) => p.seat_order === nextSeat);
+      const nextPlayer = getNextPlayer(currentPlayer.seat_order, room.draw_pile.length > 0);
 
       await supabase.from('actions').insert({
         room_id: room.id,
@@ -217,8 +278,7 @@ export function GameBoard({
         })
         .eq('id', currentPlayer.id);
 
-      const nextSeat = (currentPlayer.seat_order + 1) % players.length;
-      const nextPlayer = players.find((p) => p.seat_order === nextSeat);
+      const nextPlayer = getNextPlayer(currentPlayer.seat_order, newDrawPile.length > 0);
 
       await supabase
         .from('rooms')
@@ -540,12 +600,28 @@ export function GameBoard({
             )}
 
             {isMyTurn && (
-              <button
-                onClick={() => setIsAskModalOpen(true)}
-                className="mt-3 px-6 py-2.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-full shadow-lg shadow-black/20 active:scale-95 transition text-xs tracking-wide uppercase"
-              >
-                Demander une carte
-              </button>
+              currentPlayer.hand.length === 0 ? (
+                <div className="mt-3 text-center space-y-2">
+                  <p className="text-xs text-amber-200 font-semibold">
+                    {room.draw_pile.length > 0
+                      ? "Tu n'as plus de cartes en main : pioche une carte."
+                      : "Tu n'as plus de cartes et la pioche est vide."}
+                  </p>
+                  <button
+                    onClick={handleEmptyHandAction}
+                    className="px-6 py-2.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-full shadow-lg active:scale-95 transition text-xs tracking-wide uppercase"
+                  >
+                    {room.draw_pile.length > 0 ? 'Piocher une carte' : 'Passer mon tour'}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setIsAskModalOpen(true)}
+                  className="mt-3 px-6 py-2.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-full shadow-lg shadow-black/20 active:scale-95 transition text-xs tracking-wide uppercase"
+                >
+                  Demander une carte
+                </button>
+              )
             )}
           </>
         )}
