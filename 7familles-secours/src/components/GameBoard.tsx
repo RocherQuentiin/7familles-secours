@@ -135,7 +135,14 @@ export function GameBoard({
       const fam = families.find((f) => f.id === selectedFamilyId);
       const nextSeat = (currentPlayer.seat_order + 1) % players.length;
       const nextPlayer = players.find((p) => p.seat_order === nextSeat);
-      
+
+      await supabase.from('actions').insert({
+        room_id: room.id,
+        family_id: selectedFamilyId,
+        card_id: askedCard.id,
+        action_type: 'qcm_error',
+      });
+
       await supabase
         .from('rooms')
         .update({
@@ -148,12 +155,6 @@ export function GameBoard({
         .eq('id', room.id);
 
       closeAskModal();
-      await supabase.from('actions').insert({
-        room_id: room.id,
-        family_id: selectedFamilyId,
-        card_id: askedCard.id,
-        action_type: 'qcm_error',
-      });
       return;
     }
 
@@ -165,6 +166,13 @@ export function GameBoard({
       const rawMyHand = [...currentPlayer.hand, askedCard.id];
       const { completedFamilyIds, newHand } = checkCompletedFamilies(rawMyHand, allCards);
 
+      await supabase.from('actions').insert({
+        room_id: room.id,
+        family_id: selectedFamilyId,
+        card_id: askedCard.id,
+        action_type: 'ask_success',
+      });
+
       await supabase.from('players').update({ hand: newTargetHand }).eq('id', targetPlayer.id);
       await supabase
         .from('players')
@@ -173,7 +181,7 @@ export function GameBoard({
           completed_families: [...currentPlayer.completed_families, ...completedFamilyIds],
         })
         .eq('id', currentPlayer.id);
-      
+
       await supabase
         .from('rooms')
         .update({
@@ -183,12 +191,6 @@ export function GameBoard({
           },
         })
         .eq('id', room.id);
-      await supabase.from('actions').insert({
-        room_id: room.id,
-        family_id: selectedFamilyId,
-        card_id: askedCard.id,
-        action_type: 'ask_success',
-      });
     } else {
       // Échec : pioche (avec gestion de la "Bonne pioche" !)
       const newDrawPile = [...room.draw_pile];
@@ -197,6 +199,14 @@ export function GameBoard({
       if (drawnCardId) newMyHand.push(drawnCardId);
 
       const { completedFamilyIds, newHand } = checkCompletedFamilies(newMyHand, allCards);
+      const isGoodDraw = drawnCardId === askedCard.id;
+
+      await supabase.from('actions').insert({
+        room_id: room.id,
+        family_id: selectedFamilyId,
+        card_id: askedCard.id,
+        action_type: isGoodDraw ? 'good_draw' : 'ask_miss',
+      });
 
       await supabase
         .from('players')
@@ -206,7 +216,6 @@ export function GameBoard({
         })
         .eq('id', currentPlayer.id);
 
-      const isGoodDraw = drawnCardId === askedCard.id;
       const nextSeat = (currentPlayer.seat_order + 1) % players.length;
       const nextPlayer = players.find((p) => p.seat_order === nextSeat);
 
@@ -225,12 +234,6 @@ export function GameBoard({
           },
         })
         .eq('id', room.id);
-        await supabase.from('actions').insert({
-          room_id: room.id,
-          family_id: selectedFamilyId,
-          card_id: askedCard.id,
-          action_type: isGoodDraw ? 'good_draw' : 'ask_miss',
-        });
     }
 
     closeAskModal();
@@ -507,7 +510,11 @@ export function GameBoard({
 
             <button
               onClick={handleAsk}
-              disabled={!targetPlayerId || !selectedFamilyId}
+              disabled={
+                !targetPlayerId ||
+                !selectedFamilyId ||
+                (room.mode !== 'expert' ? !selectedCardId : !searchText.trim())
+              }
               className="w-full py-2.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl shadow disabled:opacity-40 uppercase tracking-wide text-xs"
             >
               Valider la demande
