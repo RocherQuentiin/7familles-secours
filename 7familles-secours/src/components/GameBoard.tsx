@@ -3,7 +3,7 @@ import Fuse from 'fuse.js';
 import { supabase } from '../lib/supabase';
 import type { Card, Family, Player, Room } from '../types';
 import { checkCompletedFamilies } from '../lib/gameLogic';
-import { Layers, Sparkles, X, CheckCircle2, Users, ZoomIn, LogOut } from 'lucide-react';
+import { Layers, X, CheckCircle2, Users, ZoomIn, LogOut } from 'lucide-react';
 
 interface GameBoardProps {
   room: Room;
