@@ -133,6 +133,9 @@ export default function App() {
       .single();
 
     if (!existingRoom) return alert('Salle introuvable !');
+    if (existingRoom.status !== 'waiting') {
+      return alert("Cette partie a déjà commencé, il n'est plus possible de la rejoindre.");
+    }
     const { data: existingPlayers } = await supabase.from('players').select('*').eq('room_id', existingRoom.id);
     if ((existingPlayers?.length || 0) >= 6) return alert('La salle est complète (6 joueurs max).');
 
