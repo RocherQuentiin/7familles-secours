@@ -1,35 +1,32 @@
 import fitz  # PyMuPDF
-from PIL import Image
+from PIL import Image, ImageChops
 import os
 
-PDF_PATH = "les.pdf"
+PDF_PATH = "49 cartes imprimables.pdf"
 OUTPUT_DIR = "public/images"
-FAMILIES = ["avc", "dt", "asthme", "ccg", "hypo", "rag", "hme"]
-
 os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+# Ordre exact des 7 familles (7 cartes chacune = 49 pages)
+families = ["avc", "dt", "asthme", "ccg", "hypo", "rag", "hme"]
+filenames = [f"{fam}-{i}.webp" for fam in families for i in range(1, 8)]
+
 doc = fitz.open(PDF_PATH)
+assert len(doc) == 49, f"Attendu 49 pages, trouvé {len(doc)}"
 
-for page_index in range(len(doc)):
-    page = doc[page_index]
-    fam_index = page_index // 7
-    card_num = (page_index % 7) + 1
-
-    if fam_index >= len(FAMILIES):
-        break
-
-    filename = f"{FAMILIES[fam_index]}-{card_num}.webp"
-    output_path = os.path.join(OUTPUT_DIR, filename)
-
-    # Rendu propre de la page (sans transparence) en haute qualité
-    pix = page.get_pixmap(dpi=200, alpha=False)
+for i, page in enumerate(doc):
+    pix = page.get_pixmap(dpi=150)
     img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
 
-    # Optionnel : si tu veux recadrer UNIQUEMENT le dessin en bas de la carte,
-    # décommente les 2 lignes ci-dessous et ajuste les pourcentages :
-    # w, h = img.size
-    # img = img.crop((int(w * 0.05), int(h * 0.42), int(w * 0.95), int(h * 0.95)))
+    # Rogne automatiquement les bordures blanches
+    bg = Image.new("RGB", img.size, (255, 255, 255))
+    diff = ImageChops.difference(img, bg).convert("L")
+    mask = diff.point(lambda p: 255 if p > 12 else 0)
+    bbox = mask.getbbox()
+    if bbox:
+        img = img.crop(bbox)
 
-    img.save(output_path, "WEBP", quality=85)
-    print(f"Page {page_index + 1} -> {output_path}")
+    out_path = os.path.join(OUTPUT_DIR, filenames[i])
+    img.save(out_path, "WEBP", quality=88)
+    print(f"Page {i+1:02d} -> {filenames[i]}")
 
-print(f"\nTerminé ! {len(doc)} images propres enregistrées dans '{OUTPUT_DIR}/'.")
+print("\nExtraction des 49 cartes terminée !")

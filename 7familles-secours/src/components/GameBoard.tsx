@@ -196,7 +196,7 @@ export function GameBoard({ room, players, currentPlayer, families, allCards, on
                   src={`/images/${card.image_url}`}
                   alt={card.title}
                   style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                  className="bg-slate-50 pointer-events-none"
+                  className="pointer-events-none"
                 />
               ) : (
                 <div className="p-2 flex flex-col justify-between h-full">
