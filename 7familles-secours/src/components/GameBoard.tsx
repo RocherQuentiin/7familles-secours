@@ -382,6 +382,11 @@ export function GameBoard({
       }}
       className="fixed inset-0 bg-gradient-to-b from-sss-navy-dark via-sss-navy to-sss-navy-dark text-white flex flex-col justify-between overflow-hidden select-none"
     >
+      <img
+        src="/images/cover.webp"
+        alt=""
+        className="pointer-events-none select-none absolute inset-0 m-auto h-[85%] w-auto max-w-[90%] object-contain opacity-10"
+      />
       {/* 1. HEADER COMPACT */}
       <div className="px-3 pt-3 pb-1 flex items-center justify-between gap-2">
         <div
@@ -399,8 +404,12 @@ export function GameBoard({
             <CheckCircle2 size={14} className="text-sss-gold" />
             {currentPlayer.completed_families.length}
           </div>
-          <div className="bg-white/10 backdrop-blur px-2.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1">
-            <Layers size={14} className="text-sky-300" />
+          <div className="bg-white/10 backdrop-blur px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1.5">
+            <img
+              src="/images/cover.webp"
+              alt="Pioche"
+              className="w-3.5 h-5 rounded-[3px] object-cover border border-sss-gold/60"
+            />
             {room.draw_pile.length}
           </div>
           <button
@@ -451,7 +460,14 @@ export function GameBoard({
                 <Users size={11} className="opacity-60" />
               </div>
               <div className="flex items-center justify-between mt-1">
-                <span className="text-[11px] font-semibold text-sky-200">{opp.hand.length} 🃏</span>
+                <span className="flex items-center gap-1 text-[11px] font-semibold text-sky-200">
+                  <img
+                    src="/images/cover.webp"
+                    alt="Dos de carte"
+                    className="w-3.5 h-5 rounded-[3px] object-cover border border-sss-gold/60 shadow-sm"
+                  />
+                  {opp.hand.length}
+                </span>
                 <span className="text-[11px] font-bold text-sss-gold">
                   {opp.completed_families.length} fam.
                 </span>
