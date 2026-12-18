@@ -182,7 +182,7 @@ const leaveRoom = () => {
               className="w-24 h-24 mx-auto drop-shadow-md"
             />
             <h1 className="text-2xl font-black text-sss-navy tracking-tight">
-              7 Familles Secours
+              À chacun son symptôme !
             </h1>
             <p className="text-[11px] font-bold uppercase tracking-widest text-sss-blue">
               Secourir • Sauver • Soutenir
