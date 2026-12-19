@@ -20,7 +20,12 @@ export interface Room {
   mode: 'choice' | 'qcm' | 'expert';
   current_turn_player_id: string | null;
   draw_pile: string[];
-  last_action: { text: string; type: 'success' | 'miss' | 'info' } | null;
+  last_action: {
+    text: string;
+    type: 'success' | 'miss' | 'info' | 'family_complete';
+    family_id?: string;
+    player_name?: string;
+  } | null;
   turn_started_at?: string;
 }
 

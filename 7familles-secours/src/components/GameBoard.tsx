@@ -1,8 +1,9 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import Fuse from 'fuse.js';
 import { supabase } from '../lib/supabase';
 import type { Card, Family, Player, Room } from '../types';
 import { checkCompletedFamilies } from '../lib/gameLogic';
+import { FamilyCompleteOverlay } from './FamilyCompleteOverlay';
 
 import {
   X,
@@ -48,9 +49,38 @@ export function GameBoard({
   const [timeLeft, setTimeLeft] = useState<number>(TURN_DURATION);
   const [showIdlePopup, setShowIdlePopup] = useState<boolean>(false);
   const [idleCountdown, setIdleCountdown] = useState<number>(WARNING_DURATION);
+  const [celebration, setCelebration] = useState<{
+    familyId: string;
+    playerName: string;
+    key: string;
+  } | null>(null);
+  const lastCelebrationKeyRef = useRef<string | null>(null);
+
   const isMyTurn = room.current_turn_player_id === currentPlayer.id;
   const currentTurnPlayer = players.find((p) => p.id === room.current_turn_player_id);
   const opponents = players.filter((p) => p.id !== currentPlayer.id);
+
+  // Déclenche l'animation 3D une seule fois par famille complétée chez tous les joueurs
+  useEffect(() => {
+    const action = room.last_action as {
+      type?: string;
+      family_id?: string;
+      player_name?: string;
+      text?: string;
+    } | null;
+
+    if (action?.type === 'family_complete' && action.family_id) {
+      const uniqueKey = `${action.family_id}-${action.text}`;
+      if (lastCelebrationKeyRef.current === uniqueKey) return;
+
+      lastCelebrationKeyRef.current = uniqueKey;
+      setCelebration({
+        familyId: action.family_id,
+        playerName: action.player_name || 'Un joueur',
+        key: uniqueKey,
+      });
+    }
+  }, [room.last_action]);
 
   // Cartes en main triées par famille puis par ID
   const myCards = useMemo(() => {
@@ -138,6 +168,9 @@ export function GameBoard({
       const newMyHand = drawnCardId ? [...currentPlayer.hand, drawnCardId] : [...currentPlayer.hand];
 
       const { completedFamilyIds, newHand } = checkCompletedFamilies(newMyHand, allCards);
+      const completedFam = completedFamilyIds.length > 0
+        ? families.find((f) => f.id === completedFamilyIds[0])
+        : null;
 
       await supabase
         .from('players')
@@ -154,10 +187,18 @@ export function GameBoard({
         .update({
           draw_pile: newDrawPile,
           current_turn_player_id: nextPlayer?.id || players[0].id,
-          last_action: {
-            text: `${currentPlayer.name} n'avait plus de cartes et a pioché.`,
-            type: 'miss',
-          },
+          turn_started_at: new Date().toISOString(),
+          last_action: completedFam
+            ? {
+                text: `${currentPlayer.name} a pioché et complété la famille "${completedFam.name}" !`,
+                type: 'family_complete',
+                family_id: completedFam.id,
+                player_name: currentPlayer.name,
+              }
+            : {
+                text: `${currentPlayer.name} n'avait plus de cartes et a pioché.`,
+                type: 'miss',
+              },
         })
         .eq('id', room.id);
     } else {
@@ -167,6 +208,7 @@ export function GameBoard({
         .from('rooms')
         .update({
           current_turn_player_id: nextPlayer?.id || players[0].id,
+          turn_started_at: new Date().toISOString(),
           last_action: {
             text: `${currentPlayer.name} n'a plus de cartes et passe son tour.`,
             type: 'miss',
@@ -175,6 +217,7 @@ export function GameBoard({
         .eq('id', room.id);
     }
   };
+
   const handleIdleKick = async () => {
     setShowIdlePopup(false);
 
@@ -221,11 +264,12 @@ export function GameBoard({
       .update({ turn_started_at: new Date().toISOString() })
       .eq('id', room.id);
   };
-  // 1. Décompte principal du tour (uniquement quand c'est mon tour)
+
+  // 1. Décompte principal du tour (en pause pendant l'animation d'une famille)
   useEffect(() => {
-    if (!isMyTurn) {
+    if (!isMyTurn || celebration) {
       setShowIdlePopup(false);
-      setTimeLeft(TURN_DURATION);
+      if (!isMyTurn) setTimeLeft(TURN_DURATION);
       return;
     }
 
@@ -244,7 +288,7 @@ export function GameBoard({
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [isMyTurn, room.turn_started_at]);
+  }, [isMyTurn, room.turn_started_at, celebration]);
 
   // 2. Décompte de la pop-up "Tu es toujours là ?"
   useEffect(() => {
@@ -302,6 +346,7 @@ export function GameBoard({
         .from('rooms')
         .update({
           current_turn_player_id: nextPlayer?.id || players[0].id,
+          turn_started_at: new Date().toISOString(),
           last_action: {
             text: `Erreur ! "${askedCard.title}" n'appartient pas à "${fam?.name || 'cette famille'}". ${currentPlayer.name} passe son tour !`,
             type: 'miss',
@@ -320,6 +365,9 @@ export function GameBoard({
       const newTargetHand = targetPlayer.hand.filter((id) => id !== askedCard!.id);
       const rawMyHand = [...currentPlayer.hand, askedCard.id];
       const { completedFamilyIds, newHand } = checkCompletedFamilies(rawMyHand, allCards);
+      const completedFam = completedFamilyIds.length > 0
+        ? families.find((f) => f.id === completedFamilyIds[0])
+        : null;
 
       await supabase.from('actions').insert({
         room_id: room.id,
@@ -340,10 +388,18 @@ export function GameBoard({
       await supabase
         .from('rooms')
         .update({
-          last_action: {
-            text: `${currentPlayer.name} a pris "${askedCard.title}" à ${targetPlayer.name} !`,
-            type: 'success',
-          },
+          turn_started_at: new Date().toISOString(),
+          last_action: completedFam
+            ? {
+                text: `${currentPlayer.name} a complété la famille "${completedFam.name}" !`,
+                type: 'family_complete',
+                family_id: completedFam.id,
+                player_name: currentPlayer.name,
+              }
+            : {
+                text: `${currentPlayer.name} a pris "${askedCard.title}" à ${targetPlayer.name} !`,
+                type: 'success',
+              },
         })
         .eq('id', room.id);
     } else {
@@ -355,6 +411,9 @@ export function GameBoard({
 
       const { completedFamilyIds, newHand } = checkCompletedFamilies(newMyHand, allCards);
       const isGoodDraw = drawnCardId === askedCard.id;
+      const completedFam = completedFamilyIds.length > 0
+        ? families.find((f) => f.id === completedFamilyIds[0])
+        : null;
 
       await supabase.from('actions').insert({
         room_id: room.id,
@@ -380,12 +439,20 @@ export function GameBoard({
           current_turn_player_id: isGoodDraw
             ? currentPlayer.id
             : nextPlayer?.id || players[0].id,
-          last_action: {
-            text: isGoodDraw
-              ? `Bonne pioche ! ${currentPlayer.name} a pioché "${askedCard.title}" et rejoue !`
-              : `${currentPlayer.name} a demandé "${askedCard.title}" à ${targetPlayer.name}... Pioche !`,
-            type: isGoodDraw ? 'success' : 'miss',
-          },
+          turn_started_at: new Date().toISOString(),
+          last_action: completedFam
+            ? {
+                text: `${currentPlayer.name} a pioché et complété la famille "${completedFam.name}" !`,
+                type: 'family_complete',
+                family_id: completedFam.id,
+                player_name: currentPlayer.name,
+              }
+            : {
+                text: isGoodDraw
+                  ? `Bonne pioche ! ${currentPlayer.name} a pioché "${askedCard.title}" et rejoue !`
+                  : `${currentPlayer.name} a demandé "${askedCard.title}" à ${targetPlayer.name}... Pioche !`,
+                type: isGoodDraw ? 'success' : 'miss',
+              },
         })
         .eq('id', room.id);
     }
@@ -499,7 +566,7 @@ export function GameBoard({
             <CheckCircle2 size={14} className="text-sss-gold" />
             {currentPlayer.completed_families.length}
           </div>
-          <div className="bg-white/10 backdrop-blur px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1.5">
+          <div className="bg-white/10 backdrop-blur px-2.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5">
             <img
               src="/images/cover.webp"
               alt="Pioche"
@@ -697,7 +764,7 @@ export function GameBoard({
             {room.last_action ? (
               <div
                 className={`w-full max-w-sm px-3.5 py-2.5 rounded-2xl text-center text-xs font-semibold shadow-xl border backdrop-blur ${
-                  room.last_action.type === 'success'
+                  room.last_action.type === 'success' || room.last_action.type === 'family_complete'
                     ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-100'
                     : room.last_action.type === 'miss'
                     ? 'bg-orange-500/20 border-orange-400/50 text-orange-100'
@@ -783,11 +850,11 @@ export function GameBoard({
         </div>
       </div>
 
-      {/* 5. ZOOM SUR UNE CARTE */}
+      {/* 5. ZOOM SUR UNE CARTE (z-[60] pour s'afficher au-dessus de l'overlay de famille) */}
       {zoomedCard && (
         <div
           onClick={() => setZoomedCard(null)}
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-6"
+          className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-6"
         >
           <div className="relative max-w-xs w-full rounded-3xl overflow-hidden shadow-2xl">
             <button
@@ -811,7 +878,8 @@ export function GameBoard({
           </div>
         </div>
       )}
-      {/* 7. POP-UP D'INACTIVITÉ */}
+
+      {/* 6. POP-UP D'INACTIVITÉ */}
       {showIdlePopup && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-xs bg-white text-sss-navy-dark rounded-3xl p-5 text-center space-y-4 shadow-2xl border-t-4 border-sss-red">
@@ -830,10 +898,29 @@ export function GameBoard({
           </div>
         </div>
       )}
-      {/* 6. MODALE RÈGLES / CARTE AIDE / À PROPOS */}
+
+      {/* 7. MODALE RÈGLES / CARTE AIDE / À PROPOS */}
       {infoTab && (
         <InfoModal initialTab={infoTab} onClose={() => setInfoTab(null)} allCards={allCards} />
       )}
+
+      {/* 8. ANIMATION DE FAMILLE COMPLÉTÉE */}
+      {celebration && (() => {
+        const fam = families.find((f) => f.id === celebration.familyId);
+        const famCards = allCards
+          .filter((c) => c.family_id === celebration.familyId)
+          .sort((a, b) => a.id.localeCompare(b.id));
+        if (!fam || famCards.length === 0) return null;
+        return (
+          <FamilyCompleteOverlay
+            family={fam}
+            cards={famCards}
+            playerName={celebration.playerName}
+            onClose={() => setCelebration(null)}
+            onZoomCard={(card) => setZoomedCard(card)}
+          />
+        );
+      })()}
     </div>
   );
 }
