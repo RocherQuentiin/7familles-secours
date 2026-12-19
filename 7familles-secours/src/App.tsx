@@ -5,6 +5,7 @@ import { generateRoomCode } from './lib/gameLogic';
 import { Lobby } from './components/Lobby';
 import { GameBoard } from './components/GameBoard';
 import { Admin } from './components/Admin';
+import { Podium } from './components/Podium';
 
 export default function App() {
   const [view, setView] = useState<'home' | 'admin'>('home');
@@ -159,7 +160,7 @@ export default function App() {
     setPlayers([...(existingPlayers || []), newPlayer]);
   };
 
-const leaveRoom = () => {
+  const leaveRoom = () => {
     localStorage.removeItem('7fam_room_id');
     localStorage.removeItem('7fam_player_id');
     setRoom(null);
@@ -179,7 +180,7 @@ const leaveRoom = () => {
 
   return (
     <div className="min-h-screen bg-slate-100 py-8 px-4">
-{!room || !currentPlayer ? (
+      {!room || !currentPlayer ? (
         <div className="max-w-md mx-auto p-6 bg-white rounded-3xl shadow-2xl border-t-4 border-sss-gold space-y-5">
           {/* En-tête avec le logo rond transparent */}
           <div className="text-center space-y-2">
@@ -283,6 +284,13 @@ const leaveRoom = () => {
         <div className="space-y-4">
           {room.status === 'waiting' ? (
             <Lobby room={room} players={players} currentPlayer={currentPlayer} allCards={allCards} />
+          ) : room.status === 'finished' ? (
+            <Podium
+              players={players}
+              currentPlayerId={currentPlayer.id}
+              families={families}
+              onLeave={leaveRoom}
+            />
           ) : (
             <GameBoard
               room={room}

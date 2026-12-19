@@ -172,6 +172,10 @@ export function GameBoard({
         ? families.find((f) => f.id === completedFamilyIds[0])
         : null;
 
+      const totalCompletedAfter =
+        players.reduce((sum, p) => sum + p.completed_families.length, 0) + completedFamilyIds.length;
+      const isGameFinished = totalCompletedAfter >= families.length;
+
       await supabase
         .from('players')
         .update({
@@ -188,6 +192,7 @@ export function GameBoard({
           draw_pile: newDrawPile,
           current_turn_player_id: nextPlayer?.id || players[0].id,
           turn_started_at: new Date().toISOString(),
+          status: isGameFinished ? 'finished' : room.status,
           last_action: completedFam
             ? {
                 text: `${currentPlayer.name} a pioché et complété la famille "${completedFam.name}" !`,
@@ -369,6 +374,10 @@ export function GameBoard({
         ? families.find((f) => f.id === completedFamilyIds[0])
         : null;
 
+      const totalCompletedAfter =
+        players.reduce((sum, p) => sum + p.completed_families.length, 0) + completedFamilyIds.length;
+      const isGameFinished = totalCompletedAfter >= families.length;
+
       await supabase.from('actions').insert({
         room_id: room.id,
         family_id: selectedFamilyId,
@@ -389,6 +398,7 @@ export function GameBoard({
         .from('rooms')
         .update({
           turn_started_at: new Date().toISOString(),
+          status: isGameFinished ? 'finished' : room.status,
           last_action: completedFam
             ? {
                 text: `${currentPlayer.name} a complété la famille "${completedFam.name}" !`,
@@ -415,6 +425,10 @@ export function GameBoard({
         ? families.find((f) => f.id === completedFamilyIds[0])
         : null;
 
+      const totalCompletedAfter =
+        players.reduce((sum, p) => sum + p.completed_families.length, 0) + completedFamilyIds.length;
+      const isGameFinished = totalCompletedAfter >= families.length;
+
       await supabase.from('actions').insert({
         room_id: room.id,
         family_id: selectedFamilyId,
@@ -440,6 +454,7 @@ export function GameBoard({
             ? currentPlayer.id
             : nextPlayer?.id || players[0].id,
           turn_started_at: new Date().toISOString(),
+          status: isGameFinished ? 'finished' : room.status,
           last_action: completedFam
             ? {
                 text: `${currentPlayer.name} a pioché et complété la famille "${completedFam.name}" !`,
