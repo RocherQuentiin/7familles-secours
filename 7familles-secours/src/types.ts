@@ -9,8 +9,8 @@ export interface Card {
   family_id: string;
   title: string;
   synonyms: string[];
-  image_url?: string;
-  hint?: string;
+  image_url: string | null;
+  hint: string | null;
 }
 
 export interface Room {
@@ -26,7 +26,10 @@ export interface Room {
     family_id?: string;
     player_name?: string;
   } | null;
-  turn_started_at?: string;
+  turn_started_at?: string | null;
+  duration_minutes?: number | null;
+  ends_at?: string | null;
+  created_at?: string;
 }
 
 export interface Player {
@@ -37,4 +40,5 @@ export interface Player {
   hand: string[];
   completed_families: string[];
   is_host: boolean;
+  joined_at?: string;
 }

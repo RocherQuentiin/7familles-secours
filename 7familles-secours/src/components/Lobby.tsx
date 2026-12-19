@@ -2,8 +2,7 @@ import { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { supabase } from '../lib/supabase';
 import type { Card, Player, Room } from '../types';
-import { shuffle } from '../lib/gameLogic';
-import { Copy, Play, Users } from 'lucide-react';
+import { Users, Copy, Check, Play, Clock } from 'lucide-react';
 
 interface LobbyProps {
   room: Room;
@@ -13,112 +12,165 @@ interface LobbyProps {
 }
 
 export function Lobby({ room, players, currentPlayer, allCards }: LobbyProps) {
-  const [mode, setMode] = useState<'choice' | 'qcm' | 'expert'>(room.mode);
-  const joinUrl = `${window.location.origin}/?room=${room.code}`;
+  const [mode, setMode] = useState<'choice' | 'qcm' | 'expert'>('qcm');
+  const [durationMinutes, setDurationMinutes] = useState<number | null>(null);
+  const [copied, setCopied] = useState(false);
 
-  const copyLink = () => {
-    navigator.clipboard.writeText(joinUrl);
-    alert('Lien copié !');
+  const inviteUrl = `${window.location.origin}/?room=${room.code}`;
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      alert(`Lien d'invitation : ${inviteUrl}`);
+    }
   };
 
   const startGame = async () => {
-  if (players.length < 2 && !import.meta.env.DEV) return alert('Il faut au moins 2 joueurs.');    const deck = shuffle(allCards.map((c) => c.id));
-    const cardsPerPlayer = players.length <= 4 ? 7 : 6;
-
-    for (let i = 0; i < players.length; i++) {
-      const hand = deck.splice(0, cardsPerPlayer);
-      await supabase.from('players').update({ hand }).eq('id', players[i].id);
+    if (players.length < 2) {
+      return alert('Il faut au moins 2 joueurs pour lancer la partie !');
     }
+
+    // Mélange des cartes
+    const shuffled = [...allCards].map((c) => c.id).sort(() => Math.random() - 0.5);
+
+    // Distribution de 7 cartes par joueur
+    const updates = players.map((player) => {
+      const hand = shuffled.splice(0, 7);
+      return supabase
+        .from('players')
+        .update({ hand, completed_families: [] })
+        .eq('id', player.id);
+    });
+    await Promise.all(updates);
+
+    const endsAt = durationMinutes
+      ? new Date(Date.now() + durationMinutes * 60 * 1000).toISOString()
+      : null;
 
     await supabase
       .from('rooms')
       .update({
         status: 'playing',
         mode,
-        draw_pile: deck,
+        draw_pile: shuffled,
         current_turn_player_id: players[0].id,
-        last_action: { text: 'La partie commence ! Bonne chance.', type: 'info' },
+        turn_started_at: new Date().toISOString(),
+        duration_minutes: durationMinutes,
+        ends_at: endsAt,
+        last_action: {
+          text: durationMinutes
+            ? `La partie commence ! Durée : ${durationMinutes} min. Bonne chance !`
+            : 'La partie commence ! Bonne chance.',
+          type: 'info',
+        },
       })
       .eq('id', room.id);
   };
-  const addBotPlayer = async () => {
-    if (players.length >= 6) return;
-    const botNames = ['Alice (Bot)', 'Lucas (Bot)', 'Emma (Bot)', 'Léo (Bot)', 'Chloé (Bot)'];
-    const botName = botNames[(players.length - 1) % botNames.length];
-
-    await supabase.from('players').insert({
-      room_id: room.id,
-      name: botName,
-      seat_order: players.length,
-      is_host: false,
-    });
-  };
 
   return (
-    <div className="max-w-md mx-auto p-6 bg-white rounded-2xl shadow-lg space-y-6 text-center">
-      <div>
-        <p className="text-sm text-gray-500 uppercase tracking-wider">Code de la salle</p>
-        <h2 className="text-4xl font-black text-blue-600 tracking-widest">{room.code}</h2>
+    <div className="max-w-md mx-auto p-6 bg-white rounded-3xl shadow-2xl border-t-4 border-sss-gold space-y-5">
+      <div className="text-center space-y-2">
+        <p className="text-[11px] font-bold uppercase tracking-widest text-sss-blue">
+          Code de la salle
+        </p>
+        <p className="text-4xl font-black text-sss-navy tracking-widest">{room.code}</p>
+
+        {/* QR Code pour rejoindre directement */}
+        <div className="flex justify-center pt-1">
+          <div className="p-3 bg-white border-2 border-slate-200 rounded-2xl shadow-sm inline-block">
+            <QRCodeSVG value={inviteUrl} size={140} />
+          </div>
+        </div>
+
+        <button
+          onClick={copyLink}
+          className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 bg-sss-surface hover:bg-slate-200 text-sss-navy-dark text-xs font-bold rounded-full transition"
+        >
+          {copied ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+          {copied ? 'Lien copié !' : "Copier le lien d'invitation"}
+        </button>
       </div>
 
-      <div className="flex justify-center p-4 bg-gray-50 rounded-xl">
-        <QRCodeSVG value={joinUrl} size={180} />
-      </div>
-
-      <button
-        onClick={copyLink}
-        className="w-full py-2 px-4 border border-blue-200 text-blue-600 rounded-lg flex items-center justify-center gap-2 hover:bg-blue-50"
-      >
-        <Copy size={18} /> Copier le lien d'invitation
-      </button>
-
-      <div className="text-left space-y-2">
-        <h3 className="font-semibold flex items-center gap-2 text-gray-700">
-          <Users size={18} /> Joueurs ({players.length}/6)
-        </h3>
-        <ul className="space-y-1">
+      {/* Liste des joueurs */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between text-xs font-bold text-slate-600 uppercase">
+          <span className="flex items-center gap-1">
+            <Users size={14} /> Joueurs ({players.length}/6)
+          </span>
+        </div>
+        <div className="space-y-1.5">
           {players.map((p) => (
-            <li key={p.id} className="px-3 py-2 bg-gray-100 rounded-lg flex justify-between">
-              <span>{p.name}</span>
-              {p.is_host && <span className="text-xs bg-blue-600 text-white px-2 py-0.5 rounded">Hôte</span>}
-            </li>
+            <div
+              key={p.id}
+              className="flex items-center justify-between p-2.5 bg-sss-surface rounded-xl text-sm font-bold text-sss-navy-dark"
+            >
+              <span>
+                {p.name} {p.id === currentPlayer.id && '(toi)'}
+              </span>
+              {p.is_host && (
+                <span className="text-[10px] font-black uppercase px-2 py-0.5 bg-sss-gold/30 text-sss-navy-dark rounded-full">
+                  Hôte
+                </span>
+              )}
+            </div>
           ))}
-        </ul>
+        </div>
       </div>
 
+      {/* Paramètres réservés à l'hôte */}
       {currentPlayer.is_host ? (
-        <div className="space-y-4 pt-2 border-t">
+        <div className="space-y-4 border-t border-slate-200 pt-4">
           <div className="text-left">
-            <label className="text-sm font-medium text-gray-700">Mode de demande :</label>
+            <label className="text-xs font-bold uppercase text-slate-600">
+              Mode de jeu :
+            </label>
             <select
               value={mode}
               onChange={(e) => setMode(e.target.value as 'choice' | 'qcm' | 'expert')}
-              className="w-full mt-1 p-2 border rounded-lg"
+              className="w-full mt-1 p-2.5 bg-sss-surface border border-slate-300 rounded-xl text-sm font-medium text-sss-navy-dark"
             >
-              <option value="choice">Découverte (Boutons)</option>
-              <option value="qcm">QCM (Trouver le bon signe)</option>
-              <option value="expert">Expert (Saisie libre)</option>
+              <option value="choice">Découverte (menu déroulant)</option>
+              <option value="qcm">QCM / Intrus (6 propositions)</option>
+              <option value="expert">Expert (saisie libre)</option>
             </select>
           </div>
-          {import.meta.env.DEV && players.length < 6 && (
-            <button
-              onClick={addBotPlayer}
-              className="w-full py-2 border-2 border-dashed border-emerald-400 text-emerald-700 font-bold rounded-xl text-sm hover:bg-emerald-50"
+
+          <div className="text-left">
+            <label className="text-xs font-bold uppercase text-slate-600 flex items-center gap-1">
+              <Clock size={13} /> Durée de la partie :
+            </label>
+            <select
+              value={durationMinutes ?? ''}
+              onChange={(e) =>
+                setDurationMinutes(e.target.value ? Number(e.target.value) : null)
+              }
+              className="w-full mt-1 p-2.5 bg-sss-surface border border-slate-300 rounded-xl text-sm font-medium text-sss-navy-dark"
             >
-              + Ajouter un joueur fictif (Local)
-            </button>
-          )}
+              <option value="">Illimitée (jusqu'aux 7 familles)</option>
+              <option value="10">10 minutes</option>
+              <option value="15">15 minutes</option>
+              <option value="20">20 minutes</option>
+              <option value="30">30 minutes</option>
+              <option value="45">45 minutes</option>
+              <option value="60">1 heure</option>
+            </select>
+          </div>
+
           <button
             onClick={startGame}
-            disabled={players.length < 2 && !import.meta.env.DEV}
-            className="w-full py-3 bg-blue-600 text-white font-bold rounded-xl flex items-center justify-center gap-2 disabled:opacity-50"
+            disabled={players.length < 2}
+            className="w-full py-3.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl shadow-md flex items-center justify-center gap-2 uppercase tracking-wide text-sm disabled:opacity-40 transition"
           >
-          
-            <Play size={20} /> Lancer la partie
+            <Play size={16} /> Lancer la partie
           </button>
         </div>
       ) : (
-        <p className="text-sm text-gray-500 animate-pulse">En attente de l'hôte pour lancer la partie...</p>
+        <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl text-center text-xs font-semibold text-sss-navy">
+          En attente que l'hôte lance la partie...
+        </div>
       )}
     </div>
   );

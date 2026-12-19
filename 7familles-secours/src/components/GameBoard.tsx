@@ -43,10 +43,12 @@ export function GameBoard({
   const [activeFamilyFilter, setActiveFamilyFilter] = useState<string>('all');
   const [infoTab, setInfoTab] = useState<'rules' | 'help' | 'about' | null>(null);
   const [qcmOptions, setQcmOptions] = useState<Card[]>([]);
-  const TURN_DURATION = 60; // secondes pour jouer
+
+  const TURN_DURATION = 90; // 90 secondes pour jouer son tour
   const WARNING_DURATION = 15; // secondes pour cliquer sur "Je suis là !"
 
   const [timeLeft, setTimeLeft] = useState<number>(TURN_DURATION);
+  const [gameTimeLeft, setGameTimeLeft] = useState<number | null>(null);
   const [showIdlePopup, setShowIdlePopup] = useState<boolean>(false);
   const [idleCountdown, setIdleCountdown] = useState<number>(WARNING_DURATION);
   const [celebration, setCelebration] = useState<{
@@ -81,6 +83,38 @@ export function GameBoard({
       });
     }
   }, [room.last_action]);
+
+  // Chrono global de la partie (uniquement si l'hôte a choisi une durée)
+  useEffect(() => {
+    if (!room.ends_at) {
+      setGameTimeLeft(null);
+      return;
+    }
+
+    const endTime = new Date(room.ends_at).getTime();
+
+    const tick = async () => {
+      const remaining = Math.max(0, Math.floor((endTime - Date.now()) / 1000));
+      setGameTimeLeft(remaining);
+
+      if (remaining === 0 && room.status === 'playing') {
+        await supabase
+          .from('rooms')
+          .update({
+            status: 'finished',
+            last_action: {
+              text: 'Temps écoulé ! Voici le classement final.',
+              type: 'info',
+            },
+          })
+          .eq('id', room.id);
+      }
+    };
+
+    tick();
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
+  }, [room.ends_at, room.status, room.id]);
 
   // Cartes en main triées par famille puis par ID
   const myCards = useMemo(() => {
@@ -226,18 +260,15 @@ export function GameBoard({
   const handleIdleKick = async () => {
     setShowIdlePopup(false);
 
-    // 1. Remettre les cartes du joueur dans la pioche et mélanger
     const returnedCards = [...currentPlayer.hand];
     const newDrawPile = [...room.draw_pile, ...returnedCards].sort(() => Math.random() - 0.5);
 
-    // 2. Trouver le joueur suivant avant de supprimer le joueur inactif
     const remainingPlayers = players.filter((p) => p.id !== currentPlayer.id);
     const nextPlayer =
       remainingPlayers.length > 0
         ? getNextPlayer(currentPlayer.seat_order, newDrawPile.length > 0)
         : null;
 
-    // 3. Mettre à jour la salle (pioche + prochain tour + message)
     if (nextPlayer && nextPlayer.id !== currentPlayer.id) {
       await supabase
         .from('rooms')
@@ -253,10 +284,7 @@ export function GameBoard({
         .eq('id', room.id);
     }
 
-    // 4. Supprimer le joueur inactif de la salle
     await supabase.from('players').delete().eq('id', currentPlayer.id);
-
-    // 5. Ramener le joueur à l'accueil
     onLeave();
   };
 
@@ -270,7 +298,7 @@ export function GameBoard({
       .eq('id', room.id);
   };
 
-  // 1. Décompte principal du tour (en pause pendant l'animation d'une famille)
+  // 1. Décompte principal du tour (90s, en pause pendant l'animation d'une famille)
   useEffect(() => {
     if (!isMyTurn || celebration) {
       setShowIdlePopup(false);
@@ -366,7 +394,6 @@ export function GameBoard({
     const hasCard = targetPlayer.hand.includes(askedCard.id);
 
     if (hasCard) {
-      // Succès : transfert de la carte et le joueur rejoue
       const newTargetHand = targetPlayer.hand.filter((id) => id !== askedCard!.id);
       const rawMyHand = [...currentPlayer.hand, askedCard.id];
       const { completedFamilyIds, newHand } = checkCompletedFamilies(rawMyHand, allCards);
@@ -413,7 +440,6 @@ export function GameBoard({
         })
         .eq('id', room.id);
     } else {
-      // Échec : pioche (avec gestion de la "Bonne pioche" !)
       const newDrawPile = [...room.draw_pile];
       const drawnCardId = newDrawPile.shift();
       let newMyHand = [...currentPlayer.hand];
@@ -577,6 +603,17 @@ export function GameBoard({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {gameTimeLeft !== null && (
+            <div
+              className={`px-2.5 py-1.5 rounded-full text-xs font-bold tabular-nums ${
+                gameTimeLeft <= 60
+                  ? 'bg-sss-red text-white animate-pulse'
+                  : 'bg-white/10 text-slate-100 backdrop-blur'
+              }`}
+            >
+              {Math.floor(gameTimeLeft / 60)}:{String(gameTimeLeft % 60).padStart(2, '0')}
+            </div>
+          )}
           <div className="bg-white/10 backdrop-blur px-2.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1">
             <CheckCircle2 size={14} className="text-sss-gold" />
             {currentPlayer.completed_families.length}
