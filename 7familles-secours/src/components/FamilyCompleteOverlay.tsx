@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Card, Family } from '../types';
-import { Sparkles, X, ZoomIn } from 'lucide-react';
+import { X, ZoomIn } from 'lucide-react';
 
 interface FamilyCompleteOverlayProps {
   family: Family;
