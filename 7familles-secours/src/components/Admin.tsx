@@ -1,46 +1,89 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
-import { Lock, BarChart3, Upload, Users, Layers, Target, AlertTriangle } from 'lucide-react';
+import type { Card, Family } from '../types';
+import {
+  Lock,
+  Upload,
+  Check,
+  X,
+  MessageSquarePlus,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  ArrowLeft,
+  BarChart3,
+  TrendingUp,
+  AlertTriangle,
+  Sparkles,
+  RefreshCw,
+} from 'lucide-react';
 
-interface ActionRow {
+interface SynonymRequest {
   id: string;
-  room_id: string;
-  family_id: string | null;
+  family_id: string;
+  raw_term: string;
+  normalized_term: string;
+  status: 'pending' | 'accepted' | 'rejected';
   card_id: string | null;
-  action_type: 'ask_success' | 'ask_miss' | 'good_draw' | 'qcm_error';
   created_at: string;
 }
 
-interface RoomRow {
-  id: string;
-  mode: string;
-  status: string;
-}
-
-interface FamilyRow {
-  id: string;
-  name: string;
-  color: string;
-}
-
-interface CardRow {
-  id: string;
-  title: string;
-  family_id: string;
+interface ActionLog {
+  id?: string;
+  room_id: string | null;
+  family_id: string | null;
+  card_id: string | null;
+  action_type: 'ask_success' | 'ask_miss' | 'good_draw' | 'qcm_error' | string;
+  created_at?: string;
 }
 
 export function Admin({ onBack }: { onBack: () => void }) {
-  const [status, setStatus] = useState<string>('');
   const [pin, setPin] = useState('');
   const [isUnlocked, setIsUnlocked] = useState(false);
-  const [activeTab, setActiveTab] = useState<'kpi' | 'import'>('kpi');
+  const [activeTab, setActiveTab] = useState<'requests' | 'kpi' | 'import'>('requests');
 
-  const [loadingStats, setLoadingStats] = useState(false);
-  const [rooms, setRooms] = useState<RoomRow[]>([]);
-  const [playersCount, setPlayersCount] = useState(0);
-  const [actions, setActions] = useState<ActionRow[]>([]);
-  const [families, setFamilies] = useState<FamilyRow[]>([]);
-  const [cards, setCards] = useState<CardRow[]>([]);
+  // État import JSON
+  const [status, setStatus] = useState<string>('');
+
+  // Données globales
+  const [families, setFamilies] = useState<Family[]>([]);
+  const [cards, setCards] = useState<Card[]>([]);
+  const [requests, setRequests] = useState<SynonymRequest[]>([]);
+  const [actions, setActions] = useState<ActionLog[]>([]);
+  const [filter, setFilter] = useState<'pending' | 'accepted' | 'rejected'>('pending');
+  const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Sélections locales par demande
+  const [selectedCardByReq, setSelectedCardByReq] = useState<Record<string, string>>({});
+  const [editedTermByReq, setEditedTermByReq] = useState<Record<string, string>>({});
+
+  const loadData = async () => {
+    setLoading(true);
+    const [{ data: fams }, { data: crds }, { data: reqs }, { data: acts }] = await Promise.all([
+      supabase.from('families').select('*'),
+      supabase.from('cards').select('*'),
+      supabase.from('synonym_requests').select('*').order('created_at', { ascending: false }),
+      supabase.from('actions').select('*'),
+    ]);
+
+    if (fams) setFamilies(fams);
+    if (crds) setCards(crds);
+    if (reqs) {
+      setRequests(reqs as SynonymRequest[]);
+      const terms: Record<string, string> = {};
+      for (const r of reqs) {
+        terms[r.id] = r.raw_term;
+      }
+      setEditedTermByReq((prev) => ({ ...terms, ...prev }));
+    }
+    if (acts) setActions(acts as ActionLog[]);
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    if (isUnlocked) loadData();
+  }, [isUnlocked]);
 
   const handleUnlock = (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,84 +95,6 @@ export function Admin({ onBack }: { onBack: () => void }) {
       setPin('');
     }
   };
-
-  useEffect(() => {
-    if (!isUnlocked) return;
-
-    const loadStats = async () => {
-      setLoadingStats(true);
-      const [rRes, pRes, aRes, fRes, cRes] = await Promise.all([
-        supabase.from('rooms').select('id, mode, status'),
-        supabase.from('players').select('id', { count: 'exact', head: true }),
-        supabase.from('actions').select('id, room_id, family_id, card_id, action_type, created_at'),
-        supabase.from('families').select('id, name, color'),
-        supabase.from('cards').select('id, title, family_id'),
-      ]);
-
-      if (rRes.data) setRooms(rRes.data);
-      if (typeof pRes.count === 'number') setPlayersCount(pRes.count);
-      if (aRes.data) setActions(aRes.data);
-      if (fRes.data) setFamilies(fRes.data);
-      if (cRes.data) setCards(cRes.data);
-      setLoadingStats(false);
-    };
-
-    loadStats();
-  }, [isUnlocked]);
-
-  const kpis = useMemo(() => {
-    const totalActions = actions.length;
-    const successes = actions.filter((a) => a.action_type === 'ask_success').length;
-    const goodDraws = actions.filter((a) => a.action_type === 'good_draw').length;
-    const qcmErrors = actions.filter((a) => a.action_type === 'qcm_error').length;
-    const successRate = totalActions > 0 ? Math.round(((successes + goodDraws) / totalActions) * 100) : 0;
-
-    // Répartition par mode de jeu
-    const modeCounts: Record<string, number> = { easy: 0, qcm: 0, expert: 0 };
-    for (const r of rooms) {
-      const m = r.mode === 'choice' ? 'easy' : r.mode;
-      modeCounts[m] = (modeCounts[m] || 0) + 1;
-    }
-
-    // Demandes & erreurs QCM par famille
-    const familyStats = families
-      .map((fam) => {
-        const famActions = actions.filter((a) => a.family_id === fam.id);
-        const famErrors = famActions.filter((a) => a.action_type === 'qcm_error').length;
-        return {
-          ...fam,
-          total: famActions.length,
-          errors: famErrors,
-        };
-      })
-      .sort((a, b) => b.total - a.total);
-
-    // Top 5 des cartes qui piègent le plus en QCM
-    const cardErrorCounts: Record<string, number> = {};
-    for (const a of actions) {
-      if (a.action_type === 'qcm_error' && a.card_id) {
-        cardErrorCounts[a.card_id] = (cardErrorCounts[a.card_id] || 0) + 1;
-      }
-    }
-    const topTraps = Object.entries(cardErrorCounts)
-      .map(([cardId, count]) => ({
-        title: cards.find((c) => c.id === cardId)?.title || cardId,
-        count,
-      }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 5);
-
-    return {
-      totalActions,
-      successes,
-      goodDraws,
-      qcmErrors,
-      successRate,
-      modeCounts,
-      familyStats,
-      topTraps,
-    };
-  }, [actions, rooms, families, cards]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -162,15 +127,181 @@ export function Admin({ onBack }: { onBack: () => void }) {
       const { error: cardErr } = await supabase.from('cards').upsert(cardsToUpsert);
       if (cardErr) throw cardErr;
 
-      setStatus(`Succès : ${familiesToUpsert.length} familles et ${cardsToUpsert.length} cartes importées.`);
+      setStatus(
+        `Succès : ${familiesToUpsert.length} familles et ${cardsToUpsert.length} cartes importées.`
+      );
+      loadData();
     } catch (err: any) {
       setStatus(`Erreur : ${err.message}`);
     }
   };
 
+  const handleAccept = async (req: SynonymRequest) => {
+    const targetCardId = selectedCardByReq[req.id];
+    const termToAdd = (editedTermByReq[req.id] ?? req.raw_term).trim();
+    if (!targetCardId || !termToAdd) return;
+
+    setBusyId(req.id);
+    try {
+      const card = cards.find((c) => c.id === targetCardId);
+      const currentSynonyms = card?.synonyms || [];
+
+      const alreadyExists = currentSynonyms.some(
+        (s) => s.toLowerCase().trim() === termToAdd.toLowerCase()
+      );
+      const updatedSynonyms = alreadyExists
+        ? currentSynonyms
+        : [...currentSynonyms, termToAdd];
+
+      const { error: cardErr } = await supabase
+        .from('cards')
+        .update({ synonyms: updatedSynonyms })
+        .eq('id', targetCardId);
+      if (cardErr) throw cardErr;
+
+      const { error: reqErr } = await supabase
+        .from('synonym_requests')
+        .update({ status: 'accepted', card_id: targetCardId })
+        .eq('id', req.id);
+      if (reqErr) throw reqErr;
+
+      setCards((prev) =>
+        prev.map((c) => (c.id === targetCardId ? { ...c, synonyms: updatedSynonyms } : c))
+      );
+      setRequests((prev) =>
+        prev.map((r) =>
+          r.id === req.id ? { ...r, status: 'accepted', card_id: targetCardId } : r
+        )
+      );
+    } catch (err: any) {
+      alert(`Erreur lors de la validation : ${err.message}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleReject = async (req: SynonymRequest) => {
+    setBusyId(req.id);
+    try {
+      const { error } = await supabase
+        .from('synonym_requests')
+        .update({ status: 'rejected' })
+        .eq('id', req.id);
+      if (error) throw error;
+
+      setRequests((prev) =>
+        prev.map((r) => (r.id === req.id ? { ...r, status: 'rejected' } : r))
+      );
+    } catch (err: any) {
+      alert(`Erreur lors du refus : ${err.message}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const counts = useMemo(
+    () => ({
+      pending: requests.filter((r) => r.status === 'pending').length,
+      accepted: requests.filter((r) => r.status === 'accepted').length,
+      rejected: requests.filter((r) => r.status === 'rejected').length,
+    }),
+    [requests]
+  );
+
+  const filteredRequests = useMemo(
+    () => requests.filter((r) => r.status === filter),
+    [requests, filter]
+  );
+
+  // Calculs KPI & Statistiques
+  const kpi = useMemo(() => {
+    const total = actions.length;
+    const success = actions.filter((a) => a.action_type === 'ask_success').length;
+    const goodDraws = actions.filter((a) => a.action_type === 'good_draw').length;
+    const misses = actions.filter((a) => a.action_type === 'ask_miss').length;
+    const qcmErrors = actions.filter((a) => a.action_type === 'qcm_error').length;
+    const askTotal = success + misses + goodDraws;
+    const successRate = askTotal > 0 ? Math.round(((success + goodDraws) / askTotal) * 100) : 0;
+
+    // Stats par famille
+    const byFamily = families
+      .map((fam) => {
+        const famActs = actions.filter((a) => a.family_id === fam.id);
+        const famSuccess = famActs.filter(
+          (a) => a.action_type === 'ask_success' || a.action_type === 'good_draw'
+        ).length;
+        const famQcmErr = famActs.filter((a) => a.action_type === 'qcm_error').length;
+        const famTotal = famActs.length;
+        const rate = famTotal > 0 ? Math.round((famSuccess / famTotal) * 100) : 0;
+        return {
+          id: fam.id,
+          name: fam.name,
+          color: fam.color || '#1D3A5F',
+          total: famTotal,
+          success: famSuccess,
+          qcmErrors: famQcmErr,
+          rate,
+        };
+      })
+      .sort((a, b) => b.total - a.total);
+
+    // Top erreurs QCM & signes ratés
+    const cardErrorMap: Record<string, { qcm: number; miss: number }> = {};
+    for (const a of actions) {
+      if (!a.card_id) continue;
+      if (a.action_type === 'qcm_error' || a.action_type === 'ask_miss') {
+        if (!cardErrorMap[a.card_id]) cardErrorMap[a.card_id] = { qcm: 0, miss: 0 };
+        if (a.action_type === 'qcm_error') cardErrorMap[a.card_id].qcm += 1;
+        if (a.action_type === 'ask_miss') cardErrorMap[a.card_id].miss += 1;
+      }
+    }
+
+    const topMissedCards = Object.entries(cardErrorMap)
+      .map(([cardId, stats]) => {
+        const card = cards.find((c) => c.id === cardId);
+        const fam = families.find((f) => f.id === card?.family_id);
+        return {
+          cardId,
+          title: card?.title || cardId,
+          familyName: fam?.name || '',
+          familyColor: fam?.color || '#1D3A5F',
+          qcm: stats.qcm,
+          miss: stats.miss,
+          total: stats.qcm + stats.miss,
+        };
+      })
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 6);
+
+    return {
+      total,
+      success,
+      goodDraws,
+      misses,
+      qcmErrors,
+      successRate,
+      byFamily,
+      topMissedCards,
+    };
+  }, [actions, families, cards]);
+
+  const formatDate = (iso: string) => {
+    const d = new Date(iso);
+    return d.toLocaleDateString('fr-FR', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  // Écran de verrouillage
   if (!isUnlocked) {
     return (
-      <form onSubmit={handleUnlock} className="max-w-md mx-auto p-6 bg-white rounded-2xl shadow-lg space-y-4">
+      <form
+        onSubmit={handleUnlock}
+        className="max-w-md mx-auto p-6 bg-white rounded-3xl shadow-2xl border-t-4 border-sss-gold space-y-4"
+      >
         <div className="flex items-center justify-center gap-2 text-sss-navy">
           <Lock size={22} className="text-sss-gold" />
           <h2 className="text-xl font-black">Accès Administration</h2>
@@ -180,13 +311,20 @@ export function Admin({ onBack }: { onBack: () => void }) {
           placeholder="Entre le code admin"
           value={pin}
           onChange={(e) => setPin(e.target.value)}
-          className="w-full p-3 border rounded-xl text-center tracking-widest"
+          className="w-full p-3 bg-sss-surface border border-slate-300 rounded-xl text-center tracking-widest text-sss-navy-dark focus:outline-none focus:ring-2 focus:ring-sss-gold"
           autoFocus
         />
-        <button type="submit" className="w-full py-2.5 bg-sss-navy text-white font-bold rounded-xl">
+        <button
+          type="submit"
+          className="w-full py-3 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl shadow transition uppercase text-xs tracking-wide"
+        >
           Déverrouiller
         </button>
-        <button type="button" onClick={onBack} className="w-full py-2 border rounded-xl text-gray-700">
+        <button
+          type="button"
+          onClick={onBack}
+          className="w-full py-2 border border-slate-200 rounded-xl text-slate-600 text-xs font-semibold hover:bg-slate-50"
+        >
           Retour à l'accueil
         </button>
       </form>
@@ -194,161 +332,395 @@ export function Admin({ onBack }: { onBack: () => void }) {
   }
 
   return (
-    <div className="max-w-3xl mx-auto p-5 bg-white rounded-3xl shadow-xl space-y-5 border-t-4 border-sss-gold">
-      {/* Header & Onglets */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-        <h2 className="text-xl font-black text-sss-navy">Administration SSS</h2>
-        <div className="flex gap-2">
+    <div className="max-w-2xl mx-auto space-y-4 pb-8">
+      {/* Header */}
+      <div className="bg-sss-navy text-white rounded-3xl p-4 shadow-xl border-b-4 border-sss-gold space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={onBack}
+              className="p-2 bg-white/10 hover:bg-white/20 rounded-full transition"
+              title="Retour à l'accueil"
+            >
+              <ArrowLeft size={18} />
+            </button>
+            <div>
+              <h2 className="text-lg font-black leading-tight">Administration SSS</h2>
+              <p className="text-[11px] text-sky-200">
+                {families.length} familles • {cards.length} cartes • {actions.length} actions
+              </p>
+            </div>
+          </div>
           <button
-            onClick={() => setActiveTab('kpi')}
-            className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 transition ${
-              activeTab === 'kpi'
-                ? 'bg-sss-navy text-white'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            onClick={loadData}
+            disabled={loading}
+            title="Rafraîchir les données"
+            className="p-2 bg-white/10 hover:bg-white/20 rounded-full transition disabled:opacity-50"
+          >
+            <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+          </button>
+        </div>
+
+        {/* Onglets */}
+        <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+          <button
+            onClick={() => setActiveTab('requests')}
+            className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 flex-shrink-0 transition ${
+              activeTab === 'requests'
+                ? 'bg-sss-gold text-sss-navy-dark'
+                : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
-            <BarChart3 size={14} /> KPI & Stats
+            <MessageSquarePlus size={14} />
+            Demandes Expert
+            {counts.pending > 0 && (
+              <span className="px-1.5 py-0.5 bg-sss-red text-white rounded-full text-[10px] font-black leading-none">
+                {counts.pending}
+              </span>
+            )}
+          </button>
+          <button
+            onClick={() => setActiveTab('kpi')}
+            className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 flex-shrink-0 transition ${
+              activeTab === 'kpi'
+                ? 'bg-sss-gold text-sss-navy-dark'
+                : 'bg-white/10 text-white hover:bg-white/20'
+            }`}
+          >
+            <BarChart3 size={14} />
+            KPI & Stats
           </button>
           <button
             onClick={() => setActiveTab('import')}
-            className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 transition ${
+            className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 flex-shrink-0 transition ${
               activeTab === 'import'
-                ? 'bg-sss-navy text-white'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                ? 'bg-sss-gold text-sss-navy-dark'
+                : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
-            <Upload size={14} /> Import JSON
+            <Upload size={14} />
+            Import JSON
           </button>
         </div>
       </div>
 
-      {activeTab === 'kpi' && (
-        <div className="space-y-5">
-          {loadingStats ? (
-            <p className="text-center text-sm text-slate-500 py-8">Chargement des statistiques...</p>
+      {/* ONGLET 1 : DEMANDES EXPERT */}
+      {activeTab === 'requests' && (
+        <div className="space-y-3">
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+            <button
+              onClick={() => setFilter('pending')}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 flex-shrink-0 transition ${
+                filter === 'pending'
+                  ? 'bg-sss-navy text-white shadow'
+                  : 'bg-white text-slate-600 border border-slate-200'
+              }`}
+            >
+              <Clock size={13} /> En attente ({counts.pending})
+            </button>
+            <button
+              onClick={() => setFilter('accepted')}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 flex-shrink-0 transition ${
+                filter === 'accepted'
+                  ? 'bg-emerald-600 text-white shadow'
+                  : 'bg-white text-slate-600 border border-slate-200'
+              }`}
+            >
+              <CheckCircle2 size={13} /> Acceptées ({counts.accepted})
+            </button>
+            <button
+              onClick={() => setFilter('rejected')}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 flex-shrink-0 transition ${
+                filter === 'rejected'
+                  ? 'bg-sss-red text-white shadow'
+                  : 'bg-white text-slate-600 border border-slate-200'
+              }`}
+            >
+              <XCircle size={13} /> Refusées ({counts.rejected})
+            </button>
+          </div>
+
+          {loading ? (
+            <div className="bg-white rounded-2xl p-8 text-center text-sm text-slate-400 shadow">
+              Chargement des demandes...
+            </div>
+          ) : filteredRequests.length === 0 ? (
+            <div className="bg-white rounded-2xl p-8 text-center text-sm text-slate-400 shadow">
+              Aucune demande dans cette catégorie.
+            </div>
           ) : (
-            <>
-              {/* 4 KPI principaux */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100">
-                  <div className="flex items-center gap-1.5 text-slate-500 text-xs font-bold">
-                    <Layers size={14} className="text-sss-navy" /> Salles
-                  </div>
-                  <p className="text-2xl font-black text-sss-navy mt-1">{rooms.length}</p>
-                </div>
+            filteredRequests.map((req) => {
+              const fam = families.find((f) => f.id === req.family_id);
+              const famCards = cards
+                .filter((c) => c.family_id === req.family_id)
+                .sort((a, b) => a.id.localeCompare(b.id));
+              const selectedCardId = selectedCardByReq[req.id] || '';
+              const linkedCard = cards.find((c) => c.id === req.card_id);
+              const isBusy = busyId === req.id;
 
-                <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100">
-                  <div className="flex items-center gap-1.5 text-slate-500 text-xs font-bold">
-                    <Users size={14} className="text-sky-600" /> Joueurs
+              return (
+                <div
+                  key={req.id}
+                  className="bg-white rounded-2xl p-4 shadow-md border-l-4 space-y-3"
+                  style={{ borderLeftColor: fam?.color || '#1D3A5F' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase text-white"
+                      style={{ backgroundColor: fam?.color || '#1D3A5F' }}
+                    >
+                      {fam?.name || req.family_id}
+                    </span>
+                    <span className="text-[10px] font-semibold text-slate-400">
+                      {formatDate(req.created_at)}
+                    </span>
                   </div>
-                  <p className="text-2xl font-black text-sss-navy mt-1">{playersCount}</p>
-                </div>
 
-                <div className="p-3 bg-emerald-50 rounded-2xl border border-emerald-100">
-                  <div className="flex items-center gap-1.5 text-emerald-700 text-xs font-bold">
-                    <Target size={14} /> Réussite
-                  </div>
-                  <p className="text-2xl font-black text-emerald-700 mt-1">{kpis.successRate}%</p>
-                </div>
+                  {req.status === 'pending' ? (
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-slate-500">
+                        Mot proposé (modifiable avant validation) :
+                      </label>
+                      <input
+                        type="text"
+                        value={editedTermByReq[req.id] ?? req.raw_term}
+                        onChange={(e) =>
+                          setEditedTermByReq((prev) => ({
+                            ...prev,
+                            [req.id]: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 bg-sss-surface border border-slate-300 rounded-xl text-sm font-bold text-sss-navy-dark focus:outline-none focus:ring-2 focus:ring-sss-gold"
+                      />
+                    </div>
+                  ) : (
+                    <p className="text-sm font-black text-sss-navy-dark">« {req.raw_term} »</p>
+                  )}
 
-                <div className="p-3 bg-amber-50 rounded-2xl border border-amber-200">
-                  <div className="flex items-center gap-1.5 text-amber-800 text-xs font-bold">
-                    <AlertTriangle size={14} /> Erreurs QCM
-                  </div>
-                  <p className="text-2xl font-black text-amber-800 mt-1">{kpis.qcmErrors}</p>
-                </div>
-              </div>
+                  {req.status === 'pending' ? (
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-bold text-slate-500">
+                        Clique sur la carte correspondante :
+                      </p>
+                      <div className="flex sm:grid sm:grid-cols-4 gap-2 overflow-x-auto pb-2 no-scrollbar">
+                        {famCards.map((card) => {
+                          const isPicked = selectedCardId === card.id;
+                          return (
+                            <button
+                              key={card.id}
+                              type="button"
+                              onClick={() =>
+                                setSelectedCardByReq((prev) => ({
+                                  ...prev,
+                                  [req.id]: card.id,
+                                }))
+                              }
+                              className={`relative flex-shrink-0 w-[96px] sm:w-auto rounded-xl p-1.5 border-2 transition text-left ${
+                                isPicked
+                                  ? 'border-sss-gold bg-amber-50 shadow-md scale-[1.02]'
+                                  : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+                              }`}
+                            >
+                              {isPicked && (
+                                <div className="absolute -top-1.5 -right-1.5 bg-sss-gold text-sss-navy-dark rounded-full p-0.5 shadow">
+                                  <Check size={12} strokeWidth={3} />
+                                </div>
+                              )}
+                              {card.image_url ? (
+                                <img
+                                  src={`/images/${card.image_url}`}
+                                  alt={card.title}
+                                  className="w-full h-24 object-contain rounded-lg mb-1"
+                                />
+                              ) : (
+                                <div className="w-full h-24 bg-white rounded-lg flex items-center justify-center p-1 text-center mb-1">
+                                  <span className="text-[10px] font-bold text-slate-700 leading-tight">
+                                    {card.title}
+                                  </span>
+                                </div>
+                              )}
+                              <p className="text-[10px] font-bold text-sss-navy-dark leading-tight line-clamp-2">
+                                {card.title}
+                              </p>
+                              <p className="text-[9px] text-slate-400 mt-0.5">
+                                {card.synonyms?.length || 0} syn.
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
 
-              {/* Répartition par mode */}
-              <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 space-y-2">
-                <h3 className="text-xs font-black uppercase text-sss-navy">Parties par mode</h3>
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="bg-white p-2 rounded-xl border">
-                    <p className="text-lg font-black text-sss-navy">{kpis.modeCounts.easy}</p>
-                    <p className="text-[11px] text-slate-500 font-semibold">Découverte</p>
-                  </div>
-                  <div className="bg-white p-2 rounded-xl border">
-                    <p className="text-lg font-black text-sss-navy">{kpis.modeCounts.qcm}</p>
-                    <p className="text-[11px] text-slate-500 font-semibold">QCM / Intrus</p>
-                  </div>
-                  <div className="bg-white p-2 rounded-xl border">
-                    <p className="text-lg font-black text-sss-navy">{kpis.modeCounts.expert}</p>
-                    <p className="text-[11px] text-slate-500 font-semibold">Expert</p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Activité par famille */}
-              <div className="space-y-2">
-                <h3 className="text-xs font-black uppercase text-sss-navy">
-                  Demandes & erreurs QCM par famille ({kpis.totalActions} actions)
-                </h3>
-                <div className="space-y-2">
-                  {kpis.familyStats.map((fam) => {
-                    const maxTotal = Math.max(...kpis.familyStats.map((f) => f.total), 1);
-                    const widthPct = Math.round((fam.total / maxTotal) * 100);
-                    return (
-                      <div key={fam.id} className="space-y-1">
-                        <div className="flex justify-between text-xs font-semibold">
-                          <span className="text-slate-700">{fam.name}</span>
-                          <span className="text-slate-500">
-                            {fam.total} dem.{' '}
-                            {fam.errors > 0 && (
-                              <span className="text-sss-red font-bold">({fam.errors} err. QCM)</span>
-                            )}
-                          </span>
-                        </div>
-                        <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                          <div
-                            className="h-full rounded-full transition-all"
-                            style={{ width: `${widthPct}%`, backgroundColor: fam.color || '#1D3A5F' }}
+                      <div className="flex gap-2 pt-1">
+                        <button
+                          onClick={() => handleAccept(req)}
+                          disabled={!selectedCardId || isBusy}
+                          className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl text-xs uppercase tracking-wide flex items-center justify-center gap-1.5 shadow disabled:opacity-40 transition"
+                        >
+                          <Check size={15} /> Valider & Ajouter
+                        </button>
+                        <button
+                          onClick={() => handleReject(req)}
+                          disabled={isBusy}
+                          className="px-4 py-2.5 bg-red-50 hover:bg-red-100 text-sss-red border border-red-200 font-bold rounded-xl text-xs flex items-center justify-center gap-1 transition"
+                        >
+                          <X size={15} /> Refuser
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    req.status === 'accepted' &&
+                    linkedCard && (
+                      <div className="flex items-center gap-2.5 p-2 bg-emerald-50 border border-emerald-200 rounded-xl">
+                        {linkedCard.image_url && (
+                          <img
+                            src={`/images/${linkedCard.image_url}`}
+                            alt={linkedCard.title}
+                            className="w-10 h-14 object-contain rounded"
                           />
+                        )}
+                        <div className="text-xs">
+                          <p className="text-emerald-700 font-bold">Lié à :</p>
+                          <p className="font-black text-sss-navy-dark">{linkedCard.title}</p>
                         </div>
                       </div>
-                    );
-                  })}
+                    )
+                  )}
                 </div>
-              </div>
-
-              {/* Top signes pièges */}
-              {kpis.topTraps.length > 0 && (
-                <div className="p-4 bg-red-50/70 rounded-2xl border border-red-100 space-y-2">
-                  <h3 className="text-xs font-black uppercase text-sss-red">
-                    Top des signes intrus les plus cliqués (mode QCM)
-                  </h3>
-                  <ul className="divide-y divide-red-100">
-                    {kpis.topTraps.map((trap) => (
-                      <li key={trap.title} className="py-1.5 flex justify-between text-xs font-semibold">
-                        <span className="text-slate-800">{trap.title}</span>
-                        <span className="text-sss-red font-black">{trap.count} fois</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </>
+              );
+            })
           )}
         </div>
       )}
 
-      {activeTab === 'import' && (
+      {/* ONGLET 2 : KPI & STATISTIQUES */}
+      {activeTab === 'kpi' && (
         <div className="space-y-4">
-          <p className="text-sm text-gray-600">
-            Importe ton fichier <code>.json</code> pour créer ou mettre à jour les familles et les signes.
+          {/* 4 Chiffres clés */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="bg-white rounded-2xl p-3.5 shadow border-b-4 border-sss-navy">
+              <p className="text-[11px] font-bold text-slate-500">Actions totales</p>
+              <p className="text-2xl font-black text-sss-navy mt-1">{kpi.total}</p>
+            </div>
+            <div className="bg-white rounded-2xl p-3.5 shadow border-b-4 border-emerald-500">
+              <p className="text-[11px] font-bold text-slate-500 flex items-center gap-1">
+                <TrendingUp size={12} className="text-emerald-600" /> Réussite
+              </p>
+              <p className="text-2xl font-black text-emerald-600 mt-1">{kpi.successRate}%</p>
+            </div>
+            <div className="bg-white rounded-2xl p-3.5 shadow border-b-4 border-sss-gold">
+              <p className="text-[11px] font-bold text-slate-500 flex items-center gap-1">
+                <Sparkles size={12} className="text-amber-500" /> Bonnes pioches
+              </p>
+              <p className="text-2xl font-black text-amber-600 mt-1">{kpi.goodDraws}</p>
+            </div>
+            <div className="bg-white rounded-2xl p-3.5 shadow border-b-4 border-sss-red">
+              <p className="text-[11px] font-bold text-slate-500 flex items-center gap-1">
+                <AlertTriangle size={12} className="text-sss-red" /> Erreurs QCM
+              </p>
+              <p className="text-2xl font-black text-sss-red mt-1">{kpi.qcmErrors}</p>
+            </div>
+          </div>
+
+          {/* Performance par famille */}
+          <div className="bg-white rounded-2xl p-4 shadow-md space-y-3">
+            <h3 className="text-sm font-black text-sss-navy uppercase tracking-wide">
+              Activité & réussite par famille
+            </h3>
+            {kpi.byFamily.length === 0 ? (
+              <p className="text-xs text-slate-400">Aucune donnée disponible.</p>
+            ) : (
+              <div className="space-y-3">
+                {kpi.byFamily.map((f) => (
+                  <div key={f.id} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-sss-navy-dark flex items-center gap-1.5">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full"
+                          style={{ backgroundColor: f.color }}
+                        />
+                        {f.name}
+                      </span>
+                      <span className="text-[11px] text-slate-500 font-semibold">
+                        {f.total} actions • <strong className="text-sss-navy">{f.rate}%</strong>
+                        {f.qcmErrors > 0 && (
+                          <span className="text-sss-red ml-1">({f.qcmErrors} err. QCM)</span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${f.rate}%`,
+                          backgroundColor: f.color,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Top des signes manqués / erreurs QCM */}
+          <div className="bg-white rounded-2xl p-4 shadow-md space-y-3">
+            <h3 className="text-sm font-black text-sss-navy uppercase tracking-wide">
+              Signes les plus manqués / confondus
+            </h3>
+            {kpi.topMissedCards.length === 0 ? (
+              <p className="text-xs text-slate-400">Aucune erreur enregistrée pour l'instant.</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {kpi.topMissedCards.map((c) => (
+                  <div
+                    key={c.cardId}
+                    className="py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-sss-navy-dark truncate">{c.title}</p>
+                      <p className="text-[10px] text-slate-500">{c.familyName}</p>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      {c.qcm > 0 && (
+                        <span className="px-2 py-0.5 bg-red-50 text-sss-red rounded-full text-[10px] font-bold">
+                          {c.qcm} QCM
+                        </span>
+                      )}
+                      {c.miss > 0 && (
+                        <span className="px-2 py-0.5 bg-orange-50 text-orange-700 rounded-full text-[10px] font-bold">
+                          {c.miss} pioches
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ONGLET 3 : IMPORT JSON */}
+      {activeTab === 'import' && (
+        <div className="bg-white rounded-2xl p-6 shadow-md space-y-4">
+          <h3 className="text-lg font-black text-sss-navy">Mise à jour des cartes</h3>
+          <p className="text-sm text-slate-600">
+            Importe ton fichier <code>.json</code> pour créer ou mettre à jour les familles et les
+            signes.
           </p>
           <input
             type="file"
             accept=".json"
             onChange={handleFileUpload}
-            className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-blue-50 file:text-blue-700"
+            className="block w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-sky-50 file:text-sss-blue file:font-bold"
           />
-          {status && <p className="p-3 bg-gray-100 rounded-lg text-sm font-medium">{status}</p>}
+          {status && (
+            <p className="p-3 bg-slate-100 rounded-xl text-sm font-medium text-sss-navy-dark">
+              {status}
+            </p>
+          )}
         </div>
       )}
-
-      <button onClick={onBack} className="w-full py-2.5 border border-slate-300 rounded-xl text-slate-700 font-bold text-sm hover:bg-slate-50">
-        Retour à l'accueil
-      </button>
     </div>
   );
 }

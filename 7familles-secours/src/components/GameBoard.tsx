@@ -25,8 +25,8 @@ interface GameBoardProps {
   onLeave: () => void;
 }
 
-// Normalise un texte (minuscules, sans accents, sans ponctuation) et extrait les mots significatifs
-const getSignificantWords = (text: string): string[] => {
+// Normalise un texte (minuscules, sans accents, sans ponctuation, tolérance singulier/pluriel)
+const normalizeTerm = (text: string): string => {
   const stopWords = new Set([
     'de', 'du', 'des', 'la', 'le', 'les', 'un', 'une',
     'et', 'ou', 'a', 'au', 'aux', 'en', 'par', 'pour', 'sans', 'sur', 'dans', 'd', 'l',
@@ -37,7 +37,18 @@ const getSignificantWords = (text: string): string[] => {
     .replace(/[\u0300-\u036f]/g, '') // enlève les accents
     .replace(/[^a-z0-9\s]/g, ' ')    // enlève la ponctuation
     .split(/\s+/)
-    .filter((w) => w.length >= 3 && !stopWords.has(w));
+    .filter((w) => w.length > 0 && !stopWords.has(w))
+    // Gestion simple singulier/pluriel (enlève s/x final sur les mots >= 4 lettres)
+    .map((w) => (w.length >= 4 && (w.endsWith('s') || w.endsWith('x')) ? w.slice(0, -1) : w))
+    .join(' ')
+    .trim();
+};
+
+// Extrait les mots significatifs pour le filtre anti-piège du QCM
+const getSignificantWords = (text: string): string[] => {
+  return normalizeTerm(text)
+    .split(/\s+/)
+    .filter((w) => w.length >= 3);
 };
 
 // Vérifie si un intrus ressemble trop à une carte de la famille demandée
@@ -80,6 +91,14 @@ export function GameBoard({
   const [activeFamilyFilter, setActiveFamilyFilter] = useState<string>('all');
   const [infoTab, setInfoTab] = useState<'rules' | 'help' | 'about' | null>(null);
   const [qcmOptions, setQcmOptions] = useState<Card[]>([]);
+  const [failedExpertAttempt, setFailedExpertAttempt] = useState<{
+    familyId: string;
+    familyName: string;
+    rawTerm: string;
+    normalizedTerm: string;
+    sentStatus: null | 'sent' | 'already_pending' | 'already_rejected';
+  } | null>(null);
+
   const TURN_DURATION = 60; // secondes pour jouer
   const WARNING_DURATION = 15; // secondes pour cliquer sur "Je suis là !"
 
@@ -217,6 +236,42 @@ export function GameBoard({
     setSelectedCardId('');
     setSearchText('');
     setQcmOptions([]);
+  };
+
+  // Envoie une proposition de synonyme à l'admin (vérifie si déjà pending ou rejected)
+  const handleSendSynonymRequest = async () => {
+    if (!failedExpertAttempt) return;
+
+    const { data: existing } = await supabase
+      .from('synonym_requests')
+      .select('status')
+      .eq('family_id', failedExpertAttempt.familyId)
+      .eq('normalized_term', failedExpertAttempt.normalizedTerm)
+      .maybeSingle();
+
+    if (existing) {
+      setFailedExpertAttempt((prev) =>
+        prev
+          ? {
+              ...prev,
+              sentStatus:
+                existing.status === 'rejected'
+                  ? 'already_rejected'
+                  : 'already_pending',
+            }
+          : null
+      );
+      return;
+    }
+
+    await supabase.from('synonym_requests').insert({
+      family_id: failedExpertAttempt.familyId,
+      raw_term: failedExpertAttempt.rawTerm,
+      normalized_term: failedExpertAttempt.normalizedTerm,
+      status: 'pending',
+    });
+
+    setFailedExpertAttempt((prev) => (prev ? { ...prev, sentStatus: 'sent' } : null));
   };
 
   // Trouve le prochain joueur (en sautant ceux qui ont une main vide si la pioche est vide)
@@ -390,12 +445,48 @@ export function GameBoard({
     let askedCard: Card | undefined;
 
     if (room.mode === 'expert') {
-      const fuse = new Fuse(missingCardsInFamily, {
-        keys: ['title', 'synonyms'],
-        threshold: 0.4,
+      const normalizedInput = normalizeTerm(searchText);
+      const candidates = missingCardsInFamily.map((c) => ({
+        card: c,
+        normTitle: normalizeTerm(c.title),
+        normSynonyms: (c.synonyms || []).map((s) => normalizeTerm(s)),
+      }));
+
+      const fuse = new Fuse(candidates, {
+        keys: ['normTitle', 'normSynonyms'],
+        threshold: 0.35,
       });
-      const result = fuse.search(searchText);
-      askedCard = result[0]?.item;
+
+      const result = fuse.search(normalizedInput);
+      askedCard = result[0]?.item.card;
+
+      if (!askedCard) {
+        const fam = families.find((f) => f.id === selectedFamilyId);
+        const nextPlayer = getNextPlayer(currentPlayer.seat_order, room.draw_pile.length > 0);
+
+        setFailedExpertAttempt({
+          familyId: selectedFamilyId,
+          familyName: fam?.name || 'cette famille',
+          rawTerm: searchText.trim(),
+          normalizedTerm: normalizedInput,
+          sentStatus: null,
+        });
+
+        await supabase
+          .from('rooms')
+          .update({
+            current_turn_player_id: nextPlayer?.id || players[0].id,
+            turn_started_at: new Date().toISOString(),
+            last_action: {
+              text: `"${searchText.trim()}" n'est pas reconnu dans "${fam?.name || 'cette famille'}". ${currentPlayer.name} passe son tour !`,
+              type: 'miss',
+            },
+          })
+          .eq('id', room.id);
+
+        closeAskModal();
+        return;
+      }
     } else {
       askedCard = allCards.find((c) => c.id === selectedCardId);
     }
@@ -632,7 +723,7 @@ export function GameBoard({
       {/* 1. HEADER COMPACT */}
       <div className="px-3 pt-3 pb-1 flex items-center justify-between gap-2 flex-shrink-0">
         <div
-          className={`px-3 py-1.5 rounded-full text-xs font-extrabold tracking-wide flex items-center gap-1.5 shadow ${
+          className={`px-3 py-1.5 rounded-full text-xs font-extrabold tracking-wide flex items-center gap-1.5 shadow whitespace-nowrap flex-shrink-0 ${
             isMyTurn
               ? timeLeft <= 10
                 ? 'bg-sss-red text-white animate-pulse'
@@ -646,7 +737,7 @@ export function GameBoard({
         <div className="flex items-center gap-1.5">
           {gameTimeLeft !== null && (
             <div
-              className={`px-2.5 py-1.5 rounded-full text-xs font-bold tabular-nums ${
+              className={`px-2.5 py-1.5 rounded-full text-xs font-bold tabular-nums flex-shrink-0 whitespace-nowrap ${
                 gameTimeLeft <= 60
                   ? 'bg-sss-red text-white animate-pulse'
                   : 'bg-white/10 text-slate-100 backdrop-blur'
@@ -655,7 +746,7 @@ export function GameBoard({
               {Math.floor(gameTimeLeft / 60)}:{String(gameTimeLeft % 60).padStart(2, '0')}
             </div>
           )}
-          <div className="bg-white/10 backdrop-blur px-2.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1">
+          <div className="bg-white/10 backdrop-blur px-2.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1 flex-shrink-0 whitespace-nowrap">
             <CheckCircle2 size={14} className="text-sss-gold" />
             {currentPlayer.completed_families.length}
           </div>
@@ -670,21 +761,21 @@ export function GameBoard({
           <button
             onClick={() => setInfoTab('rules')}
             title="Règles du jeu"
-            className="bg-white/10 hover:bg-white/20 text-white p-1.5 rounded-full transition"
+            className="bg-white/10 hover:bg-white/20 text-white p-1.5 rounded-full transition flex-shrink-0"
           >
             <HelpCircle size={14} />
           </button>
           <button
             onClick={() => setInfoTab('help')}
             title="Carte Aide"
-            className="bg-white/10 hover:bg-white/20 text-white p-1.5 rounded-full transition"
+            className="bg-white/10 hover:bg-white/20 text-white p-1.5 rounded-full transition flex-shrink-0"
           >
             <BookOpen size={14} />
           </button>
           <button
             onClick={onLeave}
             title="Quitter la partie"
-            className="bg-sss-red/30 hover:bg-sss-red/50 text-red-100 p-1.5 rounded-full transition"
+            className="bg-sss-red/30 hover:bg-sss-red/50 text-red-100 p-1.5 rounded-full transition flex-shrink-0"
           >
             <LogOut size={14} />
           </button>
@@ -868,7 +959,7 @@ export function GameBoard({
             </button>
           </div>
         ) : (
-          <div className="my-auto flex flex-col items-center w-full">
+          <div className="my-auto flex flex-col items-center w-full gap-2">
             {room.last_action ? (
               <div
                 className={`w-full max-w-sm px-3.5 py-2.5 rounded-2xl text-center text-xs font-semibold shadow-xl border backdrop-blur ${
@@ -885,9 +976,55 @@ export function GameBoard({
               <p className="text-white/40 text-xs">En attente de la première action...</p>
             )}
 
+            {/* Bandeau de proposition de synonyme à l'admin après un échec en mode Expert */}
+            {failedExpertAttempt && (
+              <div className="w-full max-w-sm bg-white/10 backdrop-blur border border-white/20 rounded-xl p-2.5 text-center space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-[11px] text-slate-200 text-left leading-tight">
+                    Tu penses que{' '}
+                    <strong className="text-sss-gold">« {failedExpertAttempt.rawTerm} »</strong>{' '}
+                    devrait être accepté pour <strong>{failedExpertAttempt.familyName}</strong> ?
+                  </p>
+                  <button
+                    onClick={() => setFailedExpertAttempt(null)}
+                    className="text-white/50 hover:text-white p-0.5 flex-shrink-0"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+
+                {failedExpertAttempt.sentStatus === null && (
+                  <button
+                    onClick={handleSendSynonymRequest}
+                    className="w-full py-1.5 bg-sss-gold/20 hover:bg-sss-gold/30 border border-sss-gold/60 text-sss-gold font-bold rounded-lg text-[11px] transition"
+                  >
+                    Proposer ce mot à l'admin
+                  </button>
+                )}
+
+                {failedExpertAttempt.sentStatus === 'sent' && (
+                  <p className="text-[11px] font-bold text-emerald-300">
+                    Proposition envoyée à l'admin ! Merci.
+                  </p>
+                )}
+
+                {failedExpertAttempt.sentStatus === 'already_pending' && (
+                  <p className="text-[11px] font-bold text-sky-300">
+                    Ce mot est déjà en cours de validation par l'admin.
+                  </p>
+                )}
+
+                {failedExpertAttempt.sentStatus === 'already_rejected' && (
+                  <p className="text-[11px] font-bold text-orange-300">
+                    Ce mot a déjà été examiné et refusé par l'admin pour cette famille.
+                  </p>
+                )}
+              </div>
+            )}
+
             {isMyTurn && (
               currentPlayer.hand.length === 0 ? (
-                <div className="mt-3 text-center space-y-2">
+                <div className="mt-1 text-center space-y-2">
                   <p className="text-xs text-amber-200 font-semibold">
                     {room.draw_pile.length > 0
                       ? "Tu n'as plus de cartes en main : pioche une carte."
@@ -903,7 +1040,7 @@ export function GameBoard({
               ) : (
                 <button
                   onClick={() => setIsAskModalOpen(true)}
-                  className="mt-3 px-6 py-2.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-full shadow-lg shadow-black/20 active:scale-95 transition text-xs tracking-wide uppercase"
+                  className="mt-1 px-6 py-2.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-full shadow-lg shadow-black/20 active:scale-95 transition text-xs tracking-wide uppercase"
                 >
                   Demander une carte
                 </button>
