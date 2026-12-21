@@ -5,10 +5,11 @@ import { generateRoomCode } from './lib/gameLogic';
 import { Lobby } from './components/Lobby';
 import { GameBoard } from './components/GameBoard';
 import { Admin } from './components/Admin';
+import { TrainerView } from './components/TrainerView';
 import { Podium } from './components/Podium';
 
 export default function App() {
-  const [view, setView] = useState<'home' | 'admin'>('home');
+  const [view, setView] = useState<'home' | 'admin' | 'trainer'>('home');  
   const [playerName, setPlayerName] = useState('');
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [isInviteFlow, setIsInviteFlow] = useState(false);
@@ -177,6 +178,13 @@ export default function App() {
       </div>
     );
   }
+  if (view === 'trainer') {
+    return (
+      <div className="min-h-screen bg-slate-100 py-8 px-4">
+        <TrainerView onBack={() => setView('home')} />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-100 py-8 px-4">
@@ -276,6 +284,12 @@ export default function App() {
                 className="w-full text-xs text-slate-500 hover:text-sss-navy underline transition"
               >
                 Accès Administration (Import JSON)
+              </button>
+              <button
+                onClick={() => setView('trainer')}
+                className="w-full text-xs text-slate-500 hover:text-sss-navy underline transition"
+              >
+                Accès Formateur
               </button>
             </>
           )}
