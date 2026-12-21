@@ -101,11 +101,13 @@ export function GameBoard({
 
   const TURN_DURATION = 60; // secondes pour jouer
   const WARNING_DURATION = 15; // secondes pour cliquer sur "Je suis là !"
+  const MAX_MISSED_TURNS = 3; // nombre de tours d'inactivité avant exclusion
 
   const [timeLeft, setTimeLeft] = useState<number>(TURN_DURATION);
   const [gameTimeLeft, setGameTimeLeft] = useState<number | null>(null);
   const [showIdlePopup, setShowIdlePopup] = useState<boolean>(false);
   const [idleCountdown, setIdleCountdown] = useState<number>(WARNING_DURATION);
+  const [missedTurns, setMissedTurns] = useState<number>(0);
   const [celebration, setCelebration] = useState<{
     familyId: string;
     playerName: string;
@@ -290,6 +292,7 @@ export function GameBoard({
 
   // Action quand c'est mon tour et que ma main est vide : piocher s'il reste de la pioche, sinon passer
   const handleEmptyHandAction = async () => {
+    setMissedTurns(0);
     const hasDrawPile = room.draw_pile.length > 0;
 
     if (hasDrawPile) {
@@ -353,39 +356,61 @@ export function GameBoard({
     }
   };
 
-  const handleIdleKick = async () => {
+  // Gestion de l'expiration de la pop-up : avertissements 1/3 et 2/3, exclusion au 3/3
+  const handleIdleTimeout = async () => {
     setShowIdlePopup(false);
+    const nextMissed = missedTurns + 1;
 
-    const returnedCards = [...currentPlayer.hand];
-    const newDrawPile = [...room.draw_pile, ...returnedCards].sort(() => Math.random() - 0.5);
+    if (nextMissed >= MAX_MISSED_TURNS) {
+      const returnedCards = [...currentPlayer.hand];
+      const newDrawPile = [...room.draw_pile, ...returnedCards].sort(() => Math.random() - 0.5);
 
-    const remainingPlayers = players.filter((p) => p.id !== currentPlayer.id);
-    const nextPlayer =
-      remainingPlayers.length > 0
-        ? getNextPlayer(currentPlayer.seat_order, newDrawPile.length > 0)
-        : null;
+      const remainingPlayers = players.filter((p) => p.id !== currentPlayer.id);
+      const nextPlayer =
+        remainingPlayers.length > 0
+          ? getNextPlayer(currentPlayer.seat_order, newDrawPile.length > 0)
+          : null;
 
-    if (nextPlayer && nextPlayer.id !== currentPlayer.id) {
-      await supabase
-        .from('rooms')
-        .update({
-          draw_pile: newDrawPile,
-          current_turn_player_id: nextPlayer.id,
-          turn_started_at: new Date().toISOString(),
-          last_action: {
-            text: `${currentPlayer.name} a quitté la partie (inactivité). Ses ${returnedCards.length} carte(s) ont été remises dans la pioche.`,
-            type: 'miss',
-          },
-        })
-        .eq('id', room.id);
+      if (nextPlayer && nextPlayer.id !== currentPlayer.id) {
+        await supabase
+          .from('rooms')
+          .update({
+            draw_pile: newDrawPile,
+            current_turn_player_id: nextPlayer.id,
+            turn_started_at: new Date().toISOString(),
+            last_action: {
+              text: `${currentPlayer.name} a été exclu après 3 tours d'inactivité. Ses ${returnedCards.length} carte(s) ont été remises dans la pioche.`,
+              type: 'miss',
+            },
+          })
+          .eq('id', room.id);
+      }
+
+      await supabase.from('players').delete().eq('id', currentPlayer.id);
+      onLeave();
+      return;
     }
 
-    await supabase.from('players').delete().eq('id', currentPlayer.id);
-    onLeave();
+    // Tours 1 et 2 : simple avertissement + passage au joueur suivant
+    setMissedTurns(nextMissed);
+    const nextPlayer = getNextPlayer(currentPlayer.seat_order, room.draw_pile.length > 0);
+
+    await supabase
+      .from('rooms')
+      .update({
+        current_turn_player_id: nextPlayer?.id || players[0].id,
+        turn_started_at: new Date().toISOString(),
+        last_action: {
+          text: `${currentPlayer.name} n'a pas répondu — tour passé (${nextMissed}/${MAX_MISSED_TURNS} avant exclusion).`,
+          type: 'miss',
+        },
+      })
+      .eq('id', room.id);
   };
 
   const handleConfirmStillHere = async () => {
     setShowIdlePopup(false);
+    setMissedTurns(0);
     setIdleCountdown(WARNING_DURATION);
     setTimeLeft(TURN_DURATION);
     await supabase
@@ -427,7 +452,7 @@ export function GameBoard({
       setIdleCountdown((prev) => {
         if (prev <= 1) {
           clearInterval(timer);
-          handleIdleKick();
+          handleIdleTimeout();
           return 0;
         }
         return prev - 1;
@@ -442,6 +467,7 @@ export function GameBoard({
     const targetPlayer = players.find((p) => p.id === targetPlayerId);
     if (!targetPlayer) return;
 
+    setMissedTurns(0);
     let askedCard: Card | undefined;
 
     if (room.mode === 'expert') {
@@ -1130,9 +1156,26 @@ export function GameBoard({
           <div className="w-full max-w-xs bg-white text-sss-navy-dark rounded-3xl p-5 text-center space-y-4 shadow-2xl border-t-4 border-sss-red">
             <h3 className="font-black text-lg text-sss-navy">Tu es toujours là ?</h3>
             <p className="text-xs text-slate-600">
-              Temps écoulé ! Sans réponse de ta part, tu quitteras la partie et tes cartes seront
-              remises dans la pioche dans{' '}
-              <strong className="text-sss-red text-sm">{idleCountdown}s</strong>.
+              {missedTurns + 1 >= MAX_MISSED_TURNS ? (
+                <>
+                  <strong>
+                    Dernier avertissement ({missedTurns + 1}/{MAX_MISSED_TURNS}) !
+                  </strong>{' '}
+                  Sans réponse dans{' '}
+                  <strong className="text-sss-red text-sm">{idleCountdown}s</strong>, tu quitteras la
+                  partie et tes cartes seront remises dans la pioche.
+                </>
+              ) : (
+                <>
+                  Temps écoulé ! Sans réponse dans{' '}
+                  <strong className="text-sss-red text-sm">{idleCountdown}s</strong>, ton tour sera
+                  passé (avertissement{' '}
+                  <strong>
+                    {missedTurns + 1}/{MAX_MISSED_TURNS}
+                  </strong>
+                  ).
+                </>
+              )}
             </p>
             <button
               onClick={handleConfirmStillHere}
