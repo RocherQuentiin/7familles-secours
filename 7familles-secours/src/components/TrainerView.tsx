@@ -7,7 +7,6 @@ import {
   Users,
   RefreshCw,
   Eye,
-  Sparkles,
   CheckCircle2,
   X,
   Clock,
@@ -332,7 +331,7 @@ export function TrainerView({ onBack }: TrainerViewProps) {
                       key={g.fam.id}
                       className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 border border-amber-300 text-amber-800 rounded-full text-[10px] font-black"
                     >
-                      <Sparkles size={10} /> Proche : {g.fam.name} ({g.cards.length}/7)
+                      Proche : {g.fam.name} ({g.cards.length}/7)
                     </span>
                   ))}
                 </div>

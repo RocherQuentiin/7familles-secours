@@ -14,7 +14,6 @@ import {
   BarChart3,
   TrendingUp,
   AlertTriangle,
-  Sparkles,
   RefreshCw,
 } from 'lucide-react';
 
@@ -609,7 +608,7 @@ export function Admin({ onBack }: { onBack: () => void }) {
             </div>
             <div className="bg-white rounded-2xl p-3.5 shadow border-b-4 border-sss-gold">
               <p className="text-[11px] font-bold text-slate-500 flex items-center gap-1">
-                <Sparkles size={12} className="text-amber-500" /> Bonnes pioches
+                Bonnes pioches
               </p>
               <p className="text-2xl font-black text-amber-600 mt-1">{kpi.goodDraws}</p>
             </div>
