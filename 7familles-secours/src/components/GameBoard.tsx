@@ -25,6 +25,43 @@ interface GameBoardProps {
   onLeave: () => void;
 }
 
+// Normalise un texte (minuscules, sans accents, sans ponctuation) et extrait les mots significatifs
+const getSignificantWords = (text: string): string[] => {
+  const stopWords = new Set([
+    'de', 'du', 'des', 'la', 'le', 'les', 'un', 'une',
+    'et', 'ou', 'a', 'au', 'aux', 'en', 'par', 'pour', 'sans', 'sur', 'dans', 'd', 'l',
+  ]);
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '') // enlève les accents
+    .replace(/[^a-z0-9\s]/g, ' ')    // enlève la ponctuation
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !stopWords.has(w));
+};
+
+// Vérifie si un intrus ressemble trop à une carte de la famille demandée
+const isTooSimilar = (candidateTitle: string, familyCards: Card[]): boolean => {
+  const candNorm = candidateTitle.toLowerCase().trim();
+  const candWords = getSignificantWords(candidateTitle);
+
+  return familyCards.some((fc) => {
+    const fcNorm = fc.title.toLowerCase().trim();
+    if (candNorm === fcNorm) return true;
+
+    const fcWords = getSignificantWords(fc.title);
+    return candWords.some((cw) =>
+      fcWords.some((fw) => {
+        if (cw === fw) return true;
+        if (cw.length >= 5 && fw.length >= 5) {
+          return cw.slice(0, 5) === fw.slice(0, 5);
+        }
+        return false;
+      })
+    );
+  });
+};
+
 export function GameBoard({
   room,
   players,
@@ -43,8 +80,7 @@ export function GameBoard({
   const [activeFamilyFilter, setActiveFamilyFilter] = useState<string>('all');
   const [infoTab, setInfoTab] = useState<'rules' | 'help' | 'about' | null>(null);
   const [qcmOptions, setQcmOptions] = useState<Card[]>([]);
-
-  const TURN_DURATION = 90; // 90 secondes pour jouer son tour
+  const TURN_DURATION = 60; // secondes pour jouer
   const WARNING_DURATION = 15; // secondes pour cliquer sur "Je suis là !"
 
   const [timeLeft, setTimeLeft] = useState<number>(TURN_DURATION);
@@ -148,7 +184,7 @@ export function GameBoard({
     );
   }, [selectedFamilyId, allCards, currentPlayer.hand]);
 
-  // Génère les 6 propositions QCM une seule fois lors du choix de la famille
+  // Génère les 9 propositions QCM (toutes les cartes non possédées + intrus sans pièges)
   const generateQcmOptions = (familyId: string) => {
     if (room.mode !== 'qcm' || !familyId) {
       setQcmOptions([]);
@@ -156,18 +192,23 @@ export function GameBoard({
     }
 
     const shuffleLocal = <T,>(arr: T[]) => [...arr].sort(() => Math.random() - 0.5);
-    const missing = allCards.filter(
-      (c) => c.family_id === familyId && !currentPlayer.hand.includes(c.id)
-    );
-    const realCards = shuffleLocal(missing).slice(0, 3);
-    const intrusPool = allCards.filter(
-      (c) =>
-        c.family_id !== familyId &&
-        !realCards.some((r) => r.title.toLowerCase() === c.title.toLowerCase())
-    );
-    const intrusCards = shuffleLocal(intrusPool).slice(0, Math.max(0, 6 - realCards.length));
 
-    setQcmOptions(shuffleLocal([...realCards, ...intrusCards]));
+    // 1. Toutes les cartes de la famille (pour le filtre anti-piège)
+    const allFamilyCards = allCards.filter((c) => c.family_id === familyId);
+
+    // 2. Toutes les cartes non possédées de la famille
+    const missingCards = allFamilyCards.filter((c) => !currentPlayer.hand.includes(c.id));
+
+    // 3. Pool d'intrus sans pièges (excluant les titres exacts ou trop proches)
+    const intrusPool = allCards.filter(
+      (c) => c.family_id !== familyId && !isTooSimilar(c.title, allFamilyCards)
+    );
+
+    // 4. Compléter pour atteindre 9 propositions au total
+    const intrusCount = Math.max(0, 9 - missingCards.length);
+    const intrusCards = shuffleLocal(intrusPool).slice(0, intrusCount);
+
+    setQcmOptions(shuffleLocal([...missingCards, ...intrusCards]));
   };
 
   const closeAskModal = () => {
@@ -298,7 +339,7 @@ export function GameBoard({
       .eq('id', room.id);
   };
 
-  // 1. Décompte principal du tour (90s, en pause pendant l'animation d'une famille)
+  // 1. Décompte principal du tour (en pause pendant l'animation d'une famille)
   useEffect(() => {
     if (!isMyTurn || celebration) {
       setShowIdlePopup(false);
@@ -581,7 +622,7 @@ export function GameBoard({
       onClick={(e) => {
         if (e.target === e.currentTarget) setSelectedInHandId(null);
       }}
-      className="fixed inset-0 bg-gradient-to-b from-sss-navy-dark via-sss-navy to-sss-navy-dark text-white flex flex-col justify-between overflow-hidden select-none"
+      className="fixed inset-0 h-[100dvh] bg-gradient-to-b from-sss-navy-dark via-sss-navy to-sss-navy-dark text-white flex flex-col justify-between overflow-hidden select-none"
     >
       <img
         src="/images/cover.webp"
@@ -589,7 +630,7 @@ export function GameBoard({
         className="pointer-events-none select-none absolute inset-0 m-auto h-[85%] w-auto max-w-[90%] object-contain opacity-10"
       />
       {/* 1. HEADER COMPACT */}
-      <div className="px-3 pt-3 pb-1 flex items-center justify-between gap-2">
+      <div className="px-3 pt-3 pb-1 flex items-center justify-between gap-2 flex-shrink-0">
         <div
           className={`px-3 py-1.5 rounded-full text-xs font-extrabold tracking-wide flex items-center gap-1.5 shadow ${
             isMyTurn
@@ -618,13 +659,13 @@ export function GameBoard({
             <CheckCircle2 size={14} className="text-sss-gold" />
             {currentPlayer.completed_families.length}
           </div>
-          <div className="bg-white/10 backdrop-blur px-2.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5">
+          <div className="bg-white/10 backdrop-blur px-2.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap">
             <img
               src="/images/cover.webp"
               alt="Pioche"
-              className="w-3.5 h-5 rounded-[3px] object-cover border border-sss-gold/60"
+              className="w-3.5 h-5 rounded-[3px] object-cover border border-sss-gold/60 flex-shrink-0"
             />
-            {room.draw_pile.length}
+            <span>{room.draw_pile.length}</span>
           </div>
           <button
             onClick={() => setInfoTab('rules')}
@@ -651,7 +692,7 @@ export function GameBoard({
       </div>
 
       {/* 2. ADVERSAIRES */}
-      <div className="px-3 py-1 flex gap-2 overflow-x-auto no-scrollbar">
+      <div className="px-3 py-1 flex gap-2 overflow-x-auto no-scrollbar flex-shrink-0">
         {opponents.map((opp) => {
           const isTheirTurn = room.current_turn_player_id === opp.id;
           return (
@@ -696,10 +737,10 @@ export function GameBoard({
         onClick={(e) => {
           if (e.target === e.currentTarget) setSelectedInHandId(null);
         }}
-        className="px-3 py-2 flex-1 flex flex-col items-center justify-center min-h-0 overflow-y-auto"
+        className="px-3 py-1 flex-1 flex flex-col items-center justify-start min-h-0 overflow-y-auto"
       >
         {isAskModalOpen && isMyTurn ? (
-          <div className="w-full max-w-md bg-white text-sss-navy-dark rounded-2xl p-3.5 space-y-2.5 shadow-2xl border-t-4 border-sss-gold">
+          <div className="my-auto w-full max-w-md bg-white text-sss-navy-dark rounded-2xl p-2.5 space-y-2 shadow-2xl border-t-4 border-sss-gold">
             <div className="flex items-center justify-between">
               <h3 className="font-black text-sm text-sss-navy uppercase tracking-wide">
                 Demander une carte
@@ -712,7 +753,7 @@ export function GameBoard({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
               <select
                 className="w-full p-2 bg-sss-surface rounded-xl font-medium text-xs border border-slate-300"
                 value={targetPlayerId}
@@ -763,29 +804,44 @@ export function GameBoard({
             )}
 
             {selectedFamilyId && room.mode === 'qcm' && (
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-bold text-slate-600">
-                  3. Trouve un signe (intrus = tour passé !) :
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto">
-                  {qcmOptions.map((card) => {
-                    const isPicked = selectedCardId === card.id;
-                    return (
-                      <button
-                        key={card.id}
-                        type="button"
-                        onClick={() => setSelectedCardId(card.id)}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition ${
-                          isPicked
-                            ? 'bg-sss-navy text-white border-sss-navy shadow'
-                            : 'bg-sss-surface text-sss-navy-dark border-slate-200 hover:border-sss-gold'
-                        }`}
-                      >
-                        {card.title}
-                      </button>
-                    );
-                  })}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <p className="text-[11px] font-bold text-slate-600">
+                    3. Trouve un signe (intrus = tour passé !) :
+                  </p>
+                  <span className="text-[10px] font-bold text-sss-blue bg-sky-50 px-2 py-0.5 rounded-full border border-sky-200">
+                    {qcmOptions.length} choix
+                  </span>
                 </div>
+
+                <div className="relative">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-32 overflow-y-auto pr-1 pb-4">
+                    {qcmOptions.map((card) => {
+                      const isPicked = selectedCardId === card.id;
+                      return (
+                        <button
+                          key={card.id}
+                          type="button"
+                          onClick={() => setSelectedCardId(card.id)}
+                          className={`w-full text-left px-2 py-1.5 rounded-lg border text-[11px] leading-tight font-semibold transition ${
+                            isPicked
+                              ? 'bg-sss-navy text-white border-sss-navy shadow'
+                              : 'bg-sss-surface text-sss-navy-dark border-slate-200 hover:border-sss-gold'
+                          }`}
+                        >
+                          {card.title}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Dégradé discret en bas pour montrer qu'on peut scroller */}
+                  <div className="pointer-events-none absolute bottom-0 left-0 right-1 h-5 bg-gradient-to-t from-white to-transparent rounded-b-lg" />
+                </div>
+
+                <p className="text-[10px] text-slate-400 text-center -mt-0.5">
+                  Fais défiler la liste si besoin ↓
+                </p>
               </div>
             )}
 
@@ -812,7 +868,7 @@ export function GameBoard({
             </button>
           </div>
         ) : (
-          <>
+          <div className="my-auto flex flex-col items-center w-full">
             {room.last_action ? (
               <div
                 className={`w-full max-w-sm px-3.5 py-2.5 rounded-2xl text-center text-xs font-semibold shadow-xl border backdrop-blur ${
@@ -853,7 +909,7 @@ export function GameBoard({
                 </button>
               )
             )}
-          </>
+          </div>
         )}
       </div>
 
