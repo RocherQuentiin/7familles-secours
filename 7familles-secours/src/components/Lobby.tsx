@@ -15,8 +15,15 @@ export function Lobby({ room, players, currentPlayer, allCards }: LobbyProps) {
   const [mode, setMode] = useState<'choice' | 'qcm' | 'expert'>('qcm');
   const [durationMinutes, setDurationMinutes] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
+  const [showStartConfirm, setShowStartConfirm] = useState(false);
 
   const inviteUrl = `${window.location.origin}/?room=${room.code}`;
+
+  const modeLabels: Record<'choice' | 'qcm' | 'expert', string> = {
+    choice: 'Découverte',
+    qcm: 'QCM / Intrus',
+    expert: 'Expert',
+  };
 
   const copyLink = async () => {
     try {
@@ -160,16 +167,80 @@ export function Lobby({ room, players, currentPlayer, allCards }: LobbyProps) {
           </div>
 
           <button
-            onClick={startGame}
+            onClick={() => setShowStartConfirm(true)}
             disabled={players.length < 2}
             className="w-full py-3.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl shadow-md flex items-center justify-center gap-2 uppercase tracking-wide text-sm disabled:opacity-40 transition"
           >
-            <Play size={16} /> Lancer la partie
+            <Play size={16} /> Lancer la partie ({players.length} joueurs)
           </button>
         </div>
       ) : (
         <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl text-center text-xs font-semibold text-sss-navy">
           En attente que l'hôte lance la partie...
+        </div>
+      )}
+
+      {/* Modale de confirmation avant lancement */}
+      {showStartConfirm && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white text-sss-navy-dark rounded-3xl p-5 shadow-2xl border-t-4 border-sss-gold space-y-4">
+            <h3 className="text-lg font-black text-sss-navy text-center">
+              Lancer la partie ?
+            </h3>
+
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-semibold">Nombre de joueurs :</span>
+                <span className="font-black text-sss-navy">{players.length} / 6</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-semibold">Mode de jeu :</span>
+                <span className="font-black text-sss-navy">{modeLabels[mode]}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-semibold">Durée :</span>
+                <span className="font-black text-sss-navy">
+                  {durationMinutes ? `${durationMinutes} min` : 'Illimitée'}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                Joueurs présents :
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {players.map((p) => (
+                  <span
+                    key={p.id}
+                    className="px-2.5 py-1 bg-sky-50 border border-sky-200 text-sss-navy font-bold rounded-full text-xs"
+                  >
+                    {p.name} {p.is_host ? '(Hôte)' : ''}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowStartConfirm(false)}
+                className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition"
+              >
+                Attendre
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowStartConfirm(false);
+                  startGame();
+                }}
+                className="flex-1 py-2.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl shadow text-xs uppercase tracking-wide transition"
+              >
+                Confirmer & Jouer
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
