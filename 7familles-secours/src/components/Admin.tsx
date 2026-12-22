@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
+import { getCurrentUserRole, logAudit, type UserRole } from '../lib/audit';
 import type { Card, Family } from '../types';
 import {
   Lock,
@@ -22,6 +23,7 @@ import {
   Save,
   Search,
   Trash2,
+  ScrollText,
 } from 'lucide-react';
 
 interface SynonymRequest {
@@ -43,14 +45,26 @@ interface ActionLog {
   created_at?: string;
 }
 
+interface AuditLog {
+  id: string;
+  actor_email: string | null;
+  actor_role: string | null;
+  action: string;
+  details: string | null;
+  created_at: string;
+}
+
 export function Admin({ onBack }: { onBack: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isUnlocked, setIsUnlocked] = useState(false);
+  const [role, setRole] = useState<UserRole | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'requests' | 'kpi' | 'catalog' | 'import'>('requests');
+  const [activeTab, setActiveTab] = useState<'requests' | 'kpi' | 'catalog' | 'import' | 'audit'>(
+    'requests'
+  );
 
   // État import JSON
   const [status, setStatus] = useState<string>('');
@@ -60,6 +74,7 @@ export function Admin({ onBack }: { onBack: () => void }) {
   const [cards, setCards] = useState<Card[]>([]);
   const [requests, setRequests] = useState<SynonymRequest[]>([]);
   const [actions, setActions] = useState<ActionLog[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [roomModeMap, setRoomModeMap] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState<'pending' | 'accepted' | 'rejected'>('pending');
   const [loading, setLoading] = useState(false);
@@ -82,19 +97,12 @@ export function Admin({ onBack }: { onBack: () => void }) {
   const [newSynonym, setNewSynonym] = useState<string>('');
   const [savingCard, setSavingCard] = useState<boolean>(false);
 
-  // Restaure automatiquement la session admin si déjà connecté
+  // Restaure automatiquement la session admin / dev si déjà connecté
   useEffect(() => {
     const checkSession = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session) return;
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', session.user.id)
-        .maybeSingle();
-      if (profile?.role === 'admin') {
+      const actor = await getCurrentUserRole();
+      if (actor && (actor.role === 'admin' || actor.role === 'dev')) {
+        setRole(actor.role);
         setIsUnlocked(true);
       }
     };
@@ -109,12 +117,18 @@ export function Admin({ onBack }: { onBack: () => void }) {
       { data: reqs },
       { data: acts },
       { data: rms },
+      { data: logs },
     ] = await Promise.all([
       supabase.from('families').select('*'),
       supabase.from('cards').select('*'),
       supabase.from('synonym_requests').select('*').order('created_at', { ascending: false }),
       supabase.from('actions').select('*'),
       supabase.from('rooms').select('id, mode'),
+      supabase
+        .from('audit_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(100),
     ]);
 
     if (fams) setFamilies(fams);
@@ -133,6 +147,7 @@ export function Admin({ onBack }: { onBack: () => void }) {
       for (const r of rms) map[r.id] = r.mode;
       setRoomModeMap(map);
     }
+    if (logs) setAuditLogs(logs as AuditLog[]);
     setLoading(false);
   };
 
@@ -162,13 +177,14 @@ export function Admin({ onBack }: { onBack: () => void }) {
       .eq('id', data.user.id)
       .maybeSingle();
 
-    if (profile?.role !== 'admin') {
+    if (!profile?.role || !['admin', 'dev'].includes(profile.role)) {
       await supabase.auth.signOut();
       setAuthError("Ce compte n'a pas les droits administrateur.");
       setAuthLoading(false);
       return;
     }
 
+    setRole(profile.role as UserRole);
     setIsUnlocked(true);
     setAuthLoading(false);
   };
@@ -176,6 +192,7 @@ export function Admin({ onBack }: { onBack: () => void }) {
   const handleLogout = async () => {
     await supabase.auth.signOut();
     setIsUnlocked(false);
+    setRole(null);
     setEmail('');
     setPassword('');
   };
@@ -210,6 +227,11 @@ export function Admin({ onBack }: { onBack: () => void }) {
 
       const { error: cardErr } = await supabase.from('cards').upsert(cardsToUpsert);
       if (cardErr) throw cardErr;
+
+      await logAudit(
+        'JSON_IMPORT',
+        `Import de ${familiesToUpsert.length} famille(s) et ${cardsToUpsert.length} carte(s).`
+      );
 
       setStatus(
         `Succès : ${familiesToUpsert.length} familles et ${cardsToUpsert.length} cartes importées.`
@@ -247,6 +269,11 @@ export function Admin({ onBack }: { onBack: () => void }) {
         .eq('id', req.id);
       if (reqErr) throw reqErr;
 
+      await logAudit(
+        'SYNONYM_ACCEPTED',
+        `Synonyme "${termToAdd}" ajouté à la carte "${card?.title || targetCardId}" (${targetCardId}).`
+      );
+
       setCards((prev) =>
         prev.map((c) => (c.id === targetCardId ? { ...c, synonyms: updatedSynonyms } : c))
       );
@@ -270,6 +297,11 @@ export function Admin({ onBack }: { onBack: () => void }) {
         .update({ status: 'rejected' })
         .eq('id', req.id);
       if (error) throw error;
+
+      await logAudit(
+        'SYNONYM_REJECTED',
+        `Synonyme "${req.raw_term}" refusé pour la famille "${req.family_id}".`
+      );
 
       setRequests((prev) =>
         prev.map((r) => (r.id === req.id ? { ...r, status: 'rejected' } : r))
@@ -300,6 +332,7 @@ export function Admin({ onBack }: { onBack: () => void }) {
     if (error) {
       alert(`Erreur : ${error.message}`);
     } else {
+      await logAudit('CARD_UPDATED', `Carte "${card.id}" mise à jour : "${editTitle.trim()}".`);
       setCards((prev) =>
         prev.map((c) =>
           c.id === card.id
@@ -323,6 +356,10 @@ export function Admin({ onBack }: { onBack: () => void }) {
     const updated = [...current, term];
     const { error } = await supabase.from('cards').update({ synonyms: updated }).eq('id', card.id);
     if (!error) {
+      await logAudit(
+        'SYNONYM_ADDED',
+        `Synonyme "${term}" ajouté manuellement à "${card.title}" (${card.id}).`
+      );
       setCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, synonyms: updated } : c)));
       setNewSynonym('');
     } else {
@@ -334,6 +371,10 @@ export function Admin({ onBack }: { onBack: () => void }) {
     const updated = (card.synonyms || []).filter((s) => s !== synToRemove);
     const { error } = await supabase.from('cards').update({ synonyms: updated }).eq('id', card.id);
     if (!error) {
+      await logAudit(
+        'SYNONYM_REMOVED',
+        `Synonyme "${synToRemove}" retiré de "${card.title}" (${card.id}).`
+      );
       setCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, synonyms: updated } : c)));
     } else {
       alert(`Erreur : ${error.message}`);
@@ -485,7 +526,7 @@ export function Admin({ onBack }: { onBack: () => void }) {
     };
   }, [filteredActions, families, cards]);
 
-  const handleExportKpiCsv = () => {
+  const handleExportKpiCsv = async () => {
     const rows: string[][] = [
       ['Section', 'Nom', 'Famille', 'Actions / Total', 'Reussites', 'Taux (%)', 'Erreurs QCM', 'Pioches ratees'],
       [
@@ -531,6 +572,8 @@ export function Admin({ onBack }: { onBack: () => void }) {
     a.download = `sss-kpi-${kpiPeriod}-${kpiMode}-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+
+    await logAudit('KPI_EXPORTED', `Export CSV des KPI (période: ${kpiPeriod}, mode: ${kpiMode}).`);
   };
 
   const formatDate = (iso: string) => {
@@ -555,7 +598,7 @@ export function Admin({ onBack }: { onBack: () => void }) {
           <h2 className="text-xl font-black">Administration SSS</h2>
         </div>
         <p className="text-xs text-slate-500 text-center">
-          Connecte-toi avec ton compte administrateur Supabase.
+          Connecte-toi avec ton compte administrateur ou développeur Supabase.
         </p>
 
         <input
@@ -615,7 +658,8 @@ export function Admin({ onBack }: { onBack: () => void }) {
             <div>
               <h2 className="text-lg font-black leading-tight">Administration SSS</h2>
               <p className="text-[11px] text-sky-200">
-                {families.length} familles • {cards.length} cartes • {actions.length} actions
+                Rôle : <strong className="uppercase">{role}</strong> • {families.length} familles •{' '}
+                {cards.length} cartes • {actions.length} actions
               </p>
             </div>
           </div>
@@ -688,6 +732,17 @@ export function Admin({ onBack }: { onBack: () => void }) {
           >
             <Upload size={14} />
             Import JSON
+          </button>
+          <button
+            onClick={() => setActiveTab('audit')}
+            className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 flex-shrink-0 transition ${
+              activeTab === 'audit'
+                ? 'bg-sss-gold text-sss-navy-dark'
+                : 'bg-white/10 text-white hover:bg-white/20'
+            }`}
+          >
+            <ScrollText size={14} />
+            Journal ({auditLogs.length})
           </button>
         </div>
       </div>
@@ -1236,6 +1291,39 @@ export function Admin({ onBack }: { onBack: () => void }) {
             <p className="p-3 bg-slate-100 rounded-xl text-sm font-medium text-sss-navy-dark">
               {status}
             </p>
+          )}
+        </div>
+      )}
+
+      {/* ONGLET 5 : JOURNAL D'AUDIT */}
+      {activeTab === 'audit' && (
+        <div className="bg-white rounded-2xl p-4 shadow-md space-y-2.5 max-h-[65vh] overflow-y-auto">
+          {auditLogs.length === 0 ? (
+            <p className="text-sm text-slate-400 text-center py-8">
+              Aucune entrée dans le journal d’audit.
+            </p>
+          ) : (
+            auditLogs.map((log) => (
+              <div
+                key={log.id}
+                className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="px-2 py-0.5 rounded-full bg-sss-navy text-white text-[10px] font-bold">
+                      {log.action}
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      {log.actor_email || 'inconnu'} ({log.actor_role || '?'})
+                    </span>
+                  </div>
+                  {log.details && <p className="text-slate-700">{log.details}</p>}
+                </div>
+                <span className="text-[10px] text-slate-400 whitespace-nowrap">
+                  {new Date(log.created_at).toLocaleString('fr-FR')}
+                </span>
+              </div>
+            ))
           )}
         </div>
       )}

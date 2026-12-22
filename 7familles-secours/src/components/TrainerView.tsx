@@ -16,6 +16,7 @@ import {
   Flag,
   Sparkles,
 } from 'lucide-react';
+import { logAudit } from '../lib/audit';
 
 interface TrainerViewProps {
   onBack: () => void;
@@ -50,7 +51,7 @@ export function TrainerView({ onBack }: TrainerViewProps) {
         .select('role')
         .eq('id', session.user.id)
         .maybeSingle();
-      if (profile?.role === 'trainer' || profile?.role === 'admin') {
+      if (['trainer', 'admin', 'dev'].includes(profile?.role)) {
         setIsUnlocked(true);
       }
     };
@@ -79,7 +80,7 @@ export function TrainerView({ onBack }: TrainerViewProps) {
       .eq('id', data.user.id)
       .maybeSingle();
 
-    if (profile?.role !== 'trainer' && profile?.role !== 'admin') {
+    if (!['trainer', 'admin', 'dev'].includes(profile?.role)) {
       await supabase.auth.signOut();
       setAuthError("Ce compte n'a pas les droits formateur.");
       setAuthLoading(false);
@@ -207,6 +208,7 @@ export function TrainerView({ onBack }: TrainerViewProps) {
         },
       })
       .eq('id', selectedRoom.id);
+    await logAudit('end_game', `Salle ${selectedRoom.code} : partie terminée manuellement.`);
     await loadSelectedRoom(selectedRoom.id);
     setActionBusy(false);
   };
@@ -230,6 +232,7 @@ export function TrainerView({ onBack }: TrainerViewProps) {
         },
       })
       .eq('id', selectedRoom.id);
+    await logAudit('skip_turn', `Salle ${selectedRoom.code} : a passé le tour de ${player.name}.`);
     await loadSelectedRoom(selectedRoom.id);
     setActionBusy(false);
   };
@@ -272,7 +275,10 @@ export function TrainerView({ onBack }: TrainerViewProps) {
 
     await supabase.from('rooms').update(roomUpdate).eq('id', selectedRoom.id);
     await supabase.from('players').delete().eq('id', player.id);
-
+    await logAudit(
+      'kick_player',
+      `Salle ${selectedRoom.code} : a exclu ${player.name} (${returnedCards.length} carte(s) remise(s) en pioche).`
+    );
     await loadSelectedRoom(selectedRoom.id);
     setActionBusy(false);
   };
