@@ -15,6 +15,7 @@ import {
   TrendingUp,
   AlertTriangle,
   RefreshCw,
+  LogOut,
 } from 'lucide-react';
 
 interface SynonymRequest {
@@ -37,8 +38,12 @@ interface ActionLog {
 }
 
 export function Admin({ onBack }: { onBack: () => void }) {
-  const [pin, setPin] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [isUnlocked, setIsUnlocked] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+
   const [activeTab, setActiveTab] = useState<'requests' | 'kpi' | 'import'>('requests');
 
   // État import JSON
@@ -56,6 +61,25 @@ export function Admin({ onBack }: { onBack: () => void }) {
   // Sélections locales par demande
   const [selectedCardByReq, setSelectedCardByReq] = useState<Record<string, string>>({});
   const [editedTermByReq, setEditedTermByReq] = useState<Record<string, string>>({});
+
+  // Restaure automatiquement la session admin si déjà connecté
+  useEffect(() => {
+    const checkSession = async () => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session) return;
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', session.user.id)
+        .maybeSingle();
+      if (profile?.role === 'admin') {
+        setIsUnlocked(true);
+      }
+    };
+    checkSession();
+  }, []);
 
   const loadData = async () => {
     setLoading(true);
@@ -84,15 +108,44 @@ export function Admin({ onBack }: { onBack: () => void }) {
     if (isUnlocked) loadData();
   }, [isUnlocked]);
 
-  const handleUnlock = (e: React.FormEvent) => {
+  const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    const expectedCode = import.meta.env.VITE_ADMIN_CODE;
-    if (pin === expectedCode) {
-      setIsUnlocked(true);
-    } else {
-      alert('Code incorrect !');
-      setPin('');
+    setAuthError(null);
+    setAuthLoading(true);
+
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+
+    if (error || !data.user) {
+      setAuthError('Email ou mot de passe incorrect.');
+      setAuthLoading(false);
+      return;
     }
+
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('role')
+      .eq('id', data.user.id)
+      .maybeSingle();
+
+    if (profile?.role !== 'admin') {
+      await supabase.auth.signOut();
+      setAuthError("Ce compte n'a pas les droits administrateur.");
+      setAuthLoading(false);
+      return;
+    }
+
+    setIsUnlocked(true);
+    setAuthLoading(false);
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    setIsUnlocked(false);
+    setEmail('');
+    setPassword('');
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -148,9 +201,7 @@ export function Admin({ onBack }: { onBack: () => void }) {
       const alreadyExists = currentSynonyms.some(
         (s) => s.toLowerCase().trim() === termToAdd.toLowerCase()
       );
-      const updatedSynonyms = alreadyExists
-        ? currentSynonyms
-        : [...currentSynonyms, termToAdd];
+      const updatedSynonyms = alreadyExists ? currentSynonyms : [...currentSynonyms, termToAdd];
 
       const { error: cardErr } = await supabase
         .from('cards')
@@ -294,7 +345,7 @@ export function Admin({ onBack }: { onBack: () => void }) {
     });
   };
 
-  // Écran de verrouillage
+  // Écran de connexion
   if (!isUnlocked) {
     return (
       <form
@@ -303,21 +354,41 @@ export function Admin({ onBack }: { onBack: () => void }) {
       >
         <div className="flex items-center justify-center gap-2 text-sss-navy">
           <Lock size={22} className="text-sss-gold" />
-          <h2 className="text-xl font-black">Accès Administration</h2>
+          <h2 className="text-xl font-black">Administration SSS</h2>
         </div>
+        <p className="text-xs text-slate-500 text-center">
+          Connecte-toi avec ton compte administrateur Supabase.
+        </p>
+
+        <input
+          type="email"
+          placeholder="Email admin"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          required
+          className="w-full p-3 bg-sss-surface border border-slate-300 rounded-xl text-sm text-sss-navy-dark focus:outline-none focus:ring-2 focus:ring-sss-gold"
+        />
         <input
           type="password"
-          placeholder="Entre le code admin"
-          value={pin}
-          onChange={(e) => setPin(e.target.value)}
-          className="w-full p-3 bg-sss-surface border border-slate-300 rounded-xl text-center tracking-widest text-sss-navy-dark focus:outline-none focus:ring-2 focus:ring-sss-gold"
-          autoFocus
+          placeholder="Mot de passe"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+          className="w-full p-3 bg-sss-surface border border-slate-300 rounded-xl text-sm text-sss-navy-dark focus:outline-none focus:ring-2 focus:ring-sss-gold"
         />
+
+        {authError && (
+          <p className="text-xs font-bold text-sss-red bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-center">
+            {authError}
+          </p>
+        )}
+
         <button
           type="submit"
-          className="w-full py-3 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl shadow transition uppercase text-xs tracking-wide"
+          disabled={authLoading}
+          className="w-full py-3 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl shadow transition uppercase text-xs tracking-wide disabled:opacity-50"
         >
-          Déverrouiller
+          {authLoading ? 'Connexion...' : 'Se connecter'}
         </button>
         <button
           type="button"
@@ -350,14 +421,23 @@ export function Admin({ onBack }: { onBack: () => void }) {
               </p>
             </div>
           </div>
-          <button
-            onClick={loadData}
-            disabled={loading}
-            title="Rafraîchir les données"
-            className="p-2 bg-white/10 hover:bg-white/20 rounded-full transition disabled:opacity-50"
-          >
-            <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={loadData}
+              disabled={loading}
+              title="Rafraîchir les données"
+              className="p-2 bg-white/10 hover:bg-white/20 rounded-full transition disabled:opacity-50"
+            >
+              <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+            </button>
+            <button
+              onClick={handleLogout}
+              title="Se déconnecter"
+              className="p-2 bg-red-500/20 hover:bg-red-500/40 text-red-200 rounded-full transition"
+            >
+              <LogOut size={16} />
+            </button>
+          </div>
         </div>
 
         {/* Onglets */}
