@@ -16,6 +16,12 @@ import {
   AlertTriangle,
   RefreshCw,
   LogOut,
+  BookOpen,
+  Download,
+  Plus,
+  Save,
+  Search,
+  Trash2,
 } from 'lucide-react';
 
 interface SynonymRequest {
@@ -44,7 +50,7 @@ export function Admin({ onBack }: { onBack: () => void }) {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'requests' | 'kpi' | 'import'>('requests');
+  const [activeTab, setActiveTab] = useState<'requests' | 'kpi' | 'catalog' | 'import'>('requests');
 
   // État import JSON
   const [status, setStatus] = useState<string>('');
@@ -61,6 +67,15 @@ export function Admin({ onBack }: { onBack: () => void }) {
   // Sélections locales par demande
   const [selectedCardByReq, setSelectedCardByReq] = useState<Record<string, string>>({});
   const [editedTermByReq, setEditedTermByReq] = useState<Record<string, string>>({});
+
+  // États pour l'onglet Catalogue
+  const [catalogFamilyFilter, setCatalogFamilyFilter] = useState<string>('all');
+  const [catalogSearch, setCatalogSearch] = useState<string>('');
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState<string>('');
+  const [editHint, setEditHint] = useState<string>('');
+  const [newSynonym, setNewSynonym] = useState<string>('');
+  const [savingCard, setSavingCard] = useState<boolean>(false);
 
   // Restaure automatiquement la session admin si déjà connecté
   useEffect(() => {
@@ -248,6 +263,107 @@ export function Admin({ onBack }: { onBack: () => void }) {
       setBusyId(null);
     }
   };
+
+  // Fonctions onglet Catalogue
+  const startEditCard = (card: Card) => {
+    setEditingCardId(card.id);
+    setEditTitle(card.title);
+    setEditHint(card.hint || '');
+    setNewSynonym('');
+  };
+
+  const handleSaveCard = async (card: Card) => {
+    if (!editTitle.trim()) return;
+    setSavingCard(true);
+    const { error } = await supabase
+      .from('cards')
+      .update({ title: editTitle.trim(), hint: editHint.trim() || null })
+      .eq('id', card.id);
+
+    if (error) {
+      alert(`Erreur : ${error.message}`);
+    } else {
+      setCards((prev) =>
+        prev.map((c) =>
+          c.id === card.id
+            ? { ...c, title: editTitle.trim(), hint: editHint.trim() || null }
+            : c
+        )
+      );
+      setEditingCardId(null);
+    }
+    setSavingCard(false);
+  };
+
+  const handleAddSynonym = async (card: Card) => {
+    const term = newSynonym.trim();
+    if (!term) return;
+    const current = card.synonyms || [];
+    if (current.some((s) => s.toLowerCase().trim() === term.toLowerCase())) {
+      setNewSynonym('');
+      return;
+    }
+    const updated = [...current, term];
+    const { error } = await supabase.from('cards').update({ synonyms: updated }).eq('id', card.id);
+    if (!error) {
+      setCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, synonyms: updated } : c)));
+      setNewSynonym('');
+    } else {
+      alert(`Erreur : ${error.message}`);
+    }
+  };
+
+  const handleRemoveSynonym = async (card: Card, synToRemove: string) => {
+    const updated = (card.synonyms || []).filter((s) => s !== synToRemove);
+    const { error } = await supabase.from('cards').update({ synonyms: updated }).eq('id', card.id);
+    if (!error) {
+      setCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, synonyms: updated } : c)));
+    } else {
+      alert(`Erreur : ${error.message}`);
+    }
+  };
+
+  const handleExportJson = () => {
+    const payload = {
+      version: '1.0',
+      exported_at: new Date().toISOString(),
+      families: families.map((f) => ({
+        id: f.id,
+        name: f.name,
+        color: f.color,
+        cards: cards
+          .filter((c) => c.family_id === f.id)
+          .sort((a, b) => a.id.localeCompare(b.id))
+          .map((c) => ({
+            id: c.id,
+            title: c.title,
+            synonyms: c.synonyms || [],
+            image: c.image_url,
+            hint: c.hint,
+          })),
+      })),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `sss-cartes-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const filteredCatalog = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase();
+    return cards
+      .filter((c) => catalogFamilyFilter === 'all' || c.family_id === catalogFamilyFilter)
+      .filter(
+        (c) =>
+          !q ||
+          c.title.toLowerCase().includes(q) ||
+          (c.synonyms || []).some((s) => s.toLowerCase().includes(q))
+      )
+      .sort((a, b) => a.family_id.localeCompare(b.family_id) || a.id.localeCompare(b.id));
+  }, [cards, catalogFamilyFilter, catalogSearch]);
 
   const counts = useMemo(
     () => ({
@@ -468,6 +584,17 @@ export function Admin({ onBack }: { onBack: () => void }) {
           >
             <BarChart3 size={14} />
             KPI & Stats
+          </button>
+          <button
+            onClick={() => setActiveTab('catalog')}
+            className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 flex-shrink-0 transition ${
+              activeTab === 'catalog'
+                ? 'bg-sss-gold text-sss-navy-dark'
+                : 'bg-white/10 text-white hover:bg-white/20'
+            }`}
+          >
+            <BookOpen size={14} />
+            Catalogue
           </button>
           <button
             onClick={() => setActiveTab('import')}
@@ -779,7 +906,193 @@ export function Admin({ onBack }: { onBack: () => void }) {
         </div>
       )}
 
-      {/* ONGLET 3 : IMPORT JSON */}
+      {/* ONGLET 3 : CATALOGUE & EXPORT JSON */}
+      {activeTab === 'catalog' && (
+        <div className="space-y-3">
+          <div className="bg-white rounded-2xl p-3.5 shadow-md space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="relative flex-1 min-w-[180px]">
+                <Search
+                  size={14}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  type="text"
+                  placeholder="Rechercher un signe ou un synonyme..."
+                  value={catalogSearch}
+                  onChange={(e) => setCatalogSearch(e.target.value)}
+                  className="w-full pl-8 pr-3 py-2 bg-sss-surface border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-sss-gold"
+                />
+              </div>
+              <button
+                onClick={handleExportJson}
+                className="px-3.5 py-2 bg-sss-navy hover:bg-sss-navy-dark text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+              >
+                <Download size={14} /> Exporter JSON
+              </button>
+            </div>
+
+            <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+              <button
+                onClick={() => setCatalogFamilyFilter('all')}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold flex-shrink-0 ${
+                  catalogFamilyFilter === 'all'
+                    ? 'bg-sss-navy text-white'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                Toutes ({cards.length})
+              </button>
+              {families.map((fam) => (
+                <button
+                  key={fam.id}
+                  onClick={() => setCatalogFamilyFilter(fam.id)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold flex-shrink-0 flex items-center gap-1 ${
+                    catalogFamilyFilter === fam.id
+                      ? 'bg-sss-navy text-white'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: fam.color }} />
+                  {fam.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            {filteredCatalog.map((card) => {
+              const fam = families.find((f) => f.id === card.family_id);
+              const isEditing = editingCardId === card.id;
+
+              return (
+                <div
+                  key={card.id}
+                  className="bg-white rounded-2xl p-3.5 shadow border-l-4 space-y-2.5"
+                  style={{ borderLeftColor: fam?.color || '#1D3A5F' }}
+                >
+                  <div className="flex items-start gap-3">
+                    {card.image_url && (
+                      <img
+                        src={`/images/${card.image_url}`}
+                        alt={card.title}
+                        className="w-12 h-16 object-contain rounded-lg bg-slate-50 border border-slate-100 flex-shrink-0"
+                      />
+                    )}
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <span
+                        className="inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase text-white"
+                        style={{ backgroundColor: fam?.color || '#1D3A5F' }}
+                      >
+                        {fam?.name || card.family_id}
+                      </span>
+
+                      {isEditing ? (
+                        <div className="space-y-1.5 pt-1">
+                          <input
+                            type="text"
+                            value={editTitle}
+                            onChange={(e) => setEditTitle(e.target.value)}
+                            className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-bold"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Indice (optionnel)"
+                            value={editHint}
+                            onChange={(e) => setEditHint(e.target.value)}
+                            className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs"
+                          />
+                          <div className="flex gap-1.5">
+                            <button
+                              onClick={() => handleSaveCard(card)}
+                              disabled={savingCard}
+                              className="px-3 py-1 bg-emerald-600 text-white rounded-lg text-xs font-bold flex items-center gap-1"
+                            >
+                              <Save size={12} /> Enregistrer
+                            </button>
+                            <button
+                              onClick={() => setEditingCardId(null)}
+                              className="px-3 py-1 bg-slate-100 text-slate-600 rounded-lg text-xs font-bold"
+                            >
+                              Annuler
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <h4 className="font-black text-sm text-sss-navy-dark">{card.title}</h4>
+                            <button
+                              onClick={() => startEditCard(card)}
+                              className="text-[11px] font-bold text-sss-blue hover:underline flex-shrink-0"
+                            >
+                              Modifier
+                            </button>
+                          </div>
+                          {card.hint && <p className="text-[11px] text-slate-500">{card.hint}</p>}
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Synonymes */}
+                  <div className="pt-2 border-t border-slate-100 space-y-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {(card.synonyms || []).map((syn) => (
+                        <span
+                          key={syn}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 text-slate-700 rounded-full text-[11px] font-semibold"
+                        >
+                          {syn}
+                          <button
+                            onClick={() => handleRemoveSynonym(card, syn)}
+                            className="text-slate-400 hover:text-sss-red"
+                            title="Supprimer ce synonyme"
+                          >
+                            <Trash2 size={10} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        placeholder="Ajouter un synonyme..."
+                        value={editingCardId === card.id ? newSynonym : ''}
+                        onFocus={() => {
+                          if (editingCardId !== card.id) {
+                            setEditingCardId(card.id);
+                            setEditTitle(card.title);
+                            setEditHint(card.hint || '');
+                            setNewSynonym('');
+                          }
+                        }}
+                        onChange={(e) => setNewSynonym(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddSynonym(card);
+                          }
+                        }}
+                        className="flex-1 px-2.5 py-1.5 bg-sss-surface border border-slate-200 rounded-lg text-xs"
+                      />
+                      <button
+                        onClick={() => handleAddSynonym(card)}
+                        className="px-3 py-1.5 bg-sss-gold text-sss-navy-dark rounded-lg text-xs font-black flex items-center gap-1"
+                      >
+                        <Plus size={13} /> Ajouter
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* ONGLET 4 : IMPORT JSON */}
       {activeTab === 'import' && (
         <div className="bg-white rounded-2xl p-6 shadow-md space-y-4">
           <h3 className="text-lg font-black text-sss-navy">Mise à jour des cartes</h3>
