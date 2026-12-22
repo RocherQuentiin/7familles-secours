@@ -60,9 +60,14 @@ export function Admin({ onBack }: { onBack: () => void }) {
   const [cards, setCards] = useState<Card[]>([]);
   const [requests, setRequests] = useState<SynonymRequest[]>([]);
   const [actions, setActions] = useState<ActionLog[]>([]);
+  const [roomModeMap, setRoomModeMap] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState<'pending' | 'accepted' | 'rejected'>('pending');
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Filtres KPI
+  const [kpiPeriod, setKpiPeriod] = useState<'all' | '7d' | '30d'>('all');
+  const [kpiMode, setKpiMode] = useState<'all' | 'choice' | 'qcm' | 'expert'>('all');
 
   // Sélections locales par demande
   const [selectedCardByReq, setSelectedCardByReq] = useState<Record<string, string>>({});
@@ -98,11 +103,18 @@ export function Admin({ onBack }: { onBack: () => void }) {
 
   const loadData = async () => {
     setLoading(true);
-    const [{ data: fams }, { data: crds }, { data: reqs }, { data: acts }] = await Promise.all([
+    const [
+      { data: fams },
+      { data: crds },
+      { data: reqs },
+      { data: acts },
+      { data: rms },
+    ] = await Promise.all([
       supabase.from('families').select('*'),
       supabase.from('cards').select('*'),
       supabase.from('synonym_requests').select('*').order('created_at', { ascending: false }),
       supabase.from('actions').select('*'),
+      supabase.from('rooms').select('id, mode'),
     ]);
 
     if (fams) setFamilies(fams);
@@ -116,6 +128,11 @@ export function Admin({ onBack }: { onBack: () => void }) {
       setEditedTermByReq((prev) => ({ ...terms, ...prev }));
     }
     if (acts) setActions(acts as ActionLog[]);
+    if (rms) {
+      const map: Record<string, string> = {};
+      for (const r of rms) map[r.id] = r.mode;
+      setRoomModeMap(map);
+    }
     setLoading(false);
   };
 
@@ -379,20 +396,37 @@ export function Admin({ onBack }: { onBack: () => void }) {
     [requests, filter]
   );
 
+  // Actions filtrées par période et par mode
+  const filteredActions = useMemo(() => {
+    const now = Date.now();
+    return actions.filter((a) => {
+      if (kpiPeriod !== 'all' && a.created_at) {
+        const days = kpiPeriod === '7d' ? 7 : 30;
+        const cutoff = now - days * 24 * 60 * 60 * 1000;
+        if (new Date(a.created_at).getTime() < cutoff) return false;
+      }
+      if (kpiMode !== 'all') {
+        const mode = a.room_id ? roomModeMap[a.room_id] : undefined;
+        if (mode !== kpiMode) return false;
+      }
+      return true;
+    });
+  }, [actions, kpiPeriod, kpiMode, roomModeMap]);
+
   // Calculs KPI & Statistiques
   const kpi = useMemo(() => {
-    const total = actions.length;
-    const success = actions.filter((a) => a.action_type === 'ask_success').length;
-    const goodDraws = actions.filter((a) => a.action_type === 'good_draw').length;
-    const misses = actions.filter((a) => a.action_type === 'ask_miss').length;
-    const qcmErrors = actions.filter((a) => a.action_type === 'qcm_error').length;
+    const total = filteredActions.length;
+    const success = filteredActions.filter((a) => a.action_type === 'ask_success').length;
+    const goodDraws = filteredActions.filter((a) => a.action_type === 'good_draw').length;
+    const misses = filteredActions.filter((a) => a.action_type === 'ask_miss').length;
+    const qcmErrors = filteredActions.filter((a) => a.action_type === 'qcm_error').length;
     const askTotal = success + misses + goodDraws;
     const successRate = askTotal > 0 ? Math.round(((success + goodDraws) / askTotal) * 100) : 0;
 
     // Stats par famille
     const byFamily = families
       .map((fam) => {
-        const famActs = actions.filter((a) => a.family_id === fam.id);
+        const famActs = filteredActions.filter((a) => a.family_id === fam.id);
         const famSuccess = famActs.filter(
           (a) => a.action_type === 'ask_success' || a.action_type === 'good_draw'
         ).length;
@@ -413,7 +447,7 @@ export function Admin({ onBack }: { onBack: () => void }) {
 
     // Top erreurs QCM & signes ratés
     const cardErrorMap: Record<string, { qcm: number; miss: number }> = {};
-    for (const a of actions) {
+    for (const a of filteredActions) {
       if (!a.card_id) continue;
       if (a.action_type === 'qcm_error' || a.action_type === 'ask_miss') {
         if (!cardErrorMap[a.card_id]) cardErrorMap[a.card_id] = { qcm: 0, miss: 0 };
@@ -449,7 +483,55 @@ export function Admin({ onBack }: { onBack: () => void }) {
       byFamily,
       topMissedCards,
     };
-  }, [actions, families, cards]);
+  }, [filteredActions, families, cards]);
+
+  const handleExportKpiCsv = () => {
+    const rows: string[][] = [
+      ['Section', 'Nom', 'Famille', 'Actions / Total', 'Reussites', 'Taux (%)', 'Erreurs QCM', 'Pioches ratees'],
+      [
+        'Global',
+        `Filtre: ${kpiPeriod} / ${kpiMode}`,
+        '-',
+        String(kpi.total),
+        String(kpi.success + kpi.goodDraws),
+        String(kpi.successRate),
+        String(kpi.qcmErrors),
+        String(kpi.misses),
+      ],
+      ...kpi.byFamily.map((f) => [
+        'Famille',
+        f.name,
+        f.name,
+        String(f.total),
+        String(f.success),
+        String(f.rate),
+        String(f.qcmErrors),
+        '-',
+      ]),
+      ...kpi.topMissedCards.map((c) => [
+        'Top erreur',
+        c.title,
+        c.familyName,
+        String(c.total),
+        '-',
+        '-',
+        String(c.qcm),
+        String(c.miss),
+      ]),
+    ];
+
+    const csvContent =
+      '\uFEFF' +
+      rows.map((r) => r.map((cell) => `"${cell.replace(/"/g, '""')}"`).join(';')).join('\n');
+
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `sss-kpi-${kpiPeriod}-${kpiMode}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const formatDate = (iso: string) => {
     const d = new Date(iso);
@@ -801,6 +883,50 @@ export function Admin({ onBack }: { onBack: () => void }) {
       {/* ONGLET 2 : KPI & STATISTIQUES */}
       {activeTab === 'kpi' && (
         <div className="space-y-4">
+          {/* Barre de filtres KPI + Export CSV */}
+          <div className="bg-white rounded-2xl p-3 shadow-md flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(['all', '7d', '30d'] as const).map((p) => (
+                <button
+                  key={p}
+                  onClick={() => setKpiPeriod(p)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition ${
+                    kpiPeriod === p ? 'bg-sss-navy text-white' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {p === 'all' ? 'Tout' : p === '7d' ? '7 jours' : '30 jours'}
+                </button>
+              ))}
+
+              <span className="text-slate-300 mx-1">|</span>
+
+              {(['all', 'choice', 'qcm', 'expert'] as const).map((m) => (
+                <button
+                  key={m}
+                  onClick={() => setKpiMode(m)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition ${
+                    kpiMode === m ? 'bg-sss-gold text-sss-navy-dark' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {m === 'all'
+                    ? 'Tous modes'
+                    : m === 'choice'
+                    ? 'Découverte'
+                    : m === 'qcm'
+                    ? 'QCM'
+                    : 'Expert'}
+                </button>
+              ))}
+            </div>
+
+            <button
+              onClick={handleExportKpiCsv}
+              className="px-3 py-1.5 bg-sss-navy hover:bg-sss-navy-dark text-white rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition"
+            >
+              <Download size={13} /> Export CSV
+            </button>
+          </div>
+
           {/* 4 Chiffres clés */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="bg-white rounded-2xl p-3.5 shadow border-b-4 border-sss-navy">
