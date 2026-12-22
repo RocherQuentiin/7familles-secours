@@ -27,14 +27,23 @@ export function InviteAccept({ token, onSuccess, onCancel }: InviteAcceptProps) 
       return;
     }
 
+    const baseUrl = import.meta.env.VITE_SUPABASE_URL;
+    const anonKey =
+      import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+
+    if (!baseUrl || !anonKey) {
+      setError('Configuration Supabase manquante.');
+      return;
+    }
+
     setLoading(true);
     try {
-      const functionsUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/invites/accept`;
+      const functionsUrl = `${baseUrl.replace(/\/+$/, '')}/functions/v1/invites/accept`;
       const res = await fetch(functionsUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
+          apikey: anonKey,
         },
         body: JSON.stringify({
           token,

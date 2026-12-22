@@ -8,11 +8,20 @@ import { GameBoard } from './components/GameBoard';
 import { Admin } from './components/Admin';
 import { TrainerView } from './components/TrainerView';
 import { StaffLogin } from './components/StaffLogin';
+import { InviteAccept } from './components/InviteAccept';
 import { Podium } from './components/Podium';
+
+function extractInviteTokenFromHash(): string | null {
+  const hash = window.location.hash || '';
+  const match = hash.match(/invite=([^&]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
 
 export default function App() {
   const [view, setView] = useState<'home' | 'staff' | 'admin' | 'trainer'>('home');
   const [staffRole, setStaffRole] = useState<UserRole | null>(null);
+
+  const [inviteToken, setInviteToken] = useState<string | null>(() => extractInviteTokenFromHash());
 
   const [playerName, setPlayerName] = useState('');
   const [roomCodeInput, setRoomCodeInput] = useState('');
@@ -24,8 +33,19 @@ export default function App() {
   const [families, setFamilies] = useState<Family[]>([]);
   const [allCards, setAllCards] = useState<Card[]>([]);
 
+  // 0. Écoute les changements de hash (#invite=...)
+  useEffect(() => {
+    const onHashChange = () => {
+      setInviteToken(extractInviteTokenFromHash());
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   // 1. Charge les cartes, détecte ?room=XXXX et restaure la session si on recharge (F5)
   useEffect(() => {
+    if (inviteToken) return;
+
     const params = new URLSearchParams(window.location.search);
     const code = params.get('room');
     if (code) {
@@ -71,11 +91,11 @@ export default function App() {
 
     loadCatalog();
     restoreSession();
-  }, []);
+  }, [inviteToken]);
 
   // 2. Abonnement Realtime + polling de secours toutes les 2 secondes
   useEffect(() => {
-    if (!room) return;
+    if (!room || inviteToken) return;
 
     const refreshData = async () => {
       const { data: r } = await supabase.from('rooms').select('*').eq('id', room.id).single();
@@ -115,7 +135,7 @@ export default function App() {
       clearInterval(interval);
       supabase.removeChannel(channel);
     };
-  }, [room?.id, currentPlayer?.id]);
+  }, [room?.id, currentPlayer?.id, inviteToken]);
 
   const handleStaffSuccess = (role: UserRole) => {
     setStaffRole(role);
@@ -129,6 +149,32 @@ export default function App() {
   const handleStaffLogout = async () => {
     await supabase.auth.signOut();
     setStaffRole(null);
+    setView('home');
+  };
+
+  const handleInviteSuccess = async () => {
+    setInviteToken(null);
+    const { data: sessionData } = await supabase.auth.getSession();
+    const user = sessionData.session?.user;
+
+    if (user) {
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', user.id)
+        .maybeSingle();
+
+      const resolvedRole = (profile?.role as UserRole | undefined) ?? 'trainer';
+      handleStaffSuccess(resolvedRole);
+      return;
+    }
+
+    setView('staff');
+  };
+
+  const handleInviteCancel = () => {
+    window.history.replaceState({}, '', window.location.pathname + window.location.search);
+    setInviteToken(null);
     setView('home');
   };
 
@@ -199,6 +245,19 @@ export default function App() {
     setPlayers([]);
     window.history.replaceState({}, '', window.location.pathname);
   };
+
+  // Parcours prioritaire : activation d'invitation staff (#invite=...)
+  if (inviteToken) {
+    return (
+      <div className="min-h-screen bg-slate-100 py-10 px-4">
+        <InviteAccept
+          token={inviteToken}
+          onSuccess={handleInviteSuccess}
+          onCancel={handleInviteCancel}
+        />
+      </div>
+    );
+  }
 
   // Écran de connexion unique Staff
   if (view === 'staff') {
