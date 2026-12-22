@@ -38,11 +38,10 @@ const normalizeTerm = (text: string): string => {
   return text
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '') // enlève les accents
-    .replace(/[^a-z0-9\s]/g, ' ')    // enlève la ponctuation
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
     .filter((w) => w.length > 0 && !stopWords.has(w))
-    // Gestion simple singulier/pluriel (enlève s/x final sur les mots >= 4 lettres)
     .map((w) => (w.length >= 4 && (w.endsWith('s') || w.endsWith('x')) ? w.slice(0, -1) : w))
     .join(' ')
     .trim();
@@ -112,19 +111,22 @@ export function GameBoard({
   const [showIdlePopup, setShowIdlePopup] = useState<boolean>(false);
   const [idleCountdown, setIdleCountdown] = useState<number>(WARNING_DURATION);
   const [missedTurns, setMissedTurns] = useState<number>(0);
+
   const [celebration, setCelebration] = useState<{
     familyId: string;
     playerName: string;
     key: string;
   } | null>(null);
   const lastCelebrationKeyRef = useRef<string | null>(null);
+
   const [actionAnim, setActionAnim] = useState<ActionAnimationEvent | null>(null);
+  const lastActionAnimKeyRef = useRef<string | null>(null);
 
   const isMyTurn = room.current_turn_player_id === currentPlayer.id;
   const currentTurnPlayer = players.find((p) => p.id === room.current_turn_player_id);
   const opponents = players.filter((p) => p.id !== currentPlayer.id);
 
-  // Déclenche l'animation 3D une seule fois par famille complétée chez tous les joueurs
+  // 1. Déclenche l'animation 3D une seule fois par famille complétée chez tous les joueurs
   useEffect(() => {
     const action = room.last_action as {
       type?: string;
@@ -145,6 +147,26 @@ export function GameBoard({
       });
     }
   }, [room.last_action]);
+
+  // 2. Déclenche l'animation de prise / pioche / bonne pioche chez TOUS les joueurs
+  useEffect(() => {
+    const action = room.last_action;
+    if (!action?.action_key || !action.anim_type) return;
+    if (lastActionAnimKeyRef.current === action.action_key) return;
+
+    lastActionAnimKeyRef.current = action.action_key;
+
+    // Secret : sur une pioche ratée, seul le joueur qui pioche voit la face de la carte
+    const hideFace = action.anim_type === 'ask_miss' && action.actor_id !== currentPlayer.id;
+    const card = hideFace ? undefined : allCards.find((c) => c.id === action.card_id);
+
+    setActionAnim({
+      type: action.anim_type,
+      card,
+      key: action.action_key,
+      hideFace,
+    });
+  }, [room.last_action, allCards, currentPlayer.id]);
 
   // Chrono global de la partie (uniquement si l'hôte a choisi une durée)
   useEffect(() => {
@@ -218,19 +240,11 @@ export function GameBoard({
     }
 
     const shuffleLocal = <T,>(arr: T[]) => [...arr].sort(() => Math.random() - 0.5);
-
-    // 1. Toutes les cartes de la famille (pour le filtre anti-piège)
     const allFamilyCards = allCards.filter((c) => c.family_id === familyId);
-
-    // 2. Toutes les cartes non possédées de la famille
     const missingCards = allFamilyCards.filter((c) => !currentPlayer.hand.includes(c.id));
-
-    // 3. Pool d'intrus sans pièges (excluant les titres exacts ou trop proches)
     const intrusPool = allCards.filter(
       (c) => c.family_id !== familyId && !isTooSimilar(c.title, allFamilyCards)
     );
-
-    // 4. Compléter pour atteindre 9 propositions au total
     const intrusCount = Math.max(0, 9 - missingCards.length);
     const intrusCards = shuffleLocal(intrusPool).slice(0, intrusCount);
 
@@ -245,7 +259,7 @@ export function GameBoard({
     setQcmOptions([]);
   };
 
-  // Envoie une proposition de synonyme à l'admin (vérifie si déjà pending ou rejected)
+  // Envoie une proposition de synonyme à l'admin
   const handleSendSynonymRequest = async () => {
     if (!failedExpertAttempt) return;
 
@@ -341,19 +355,13 @@ export function GameBoard({
             : {
                 text: `${currentPlayer.name} n'avait plus de cartes et a pioché.`,
                 type: 'miss',
+                card_id: drawnCardId,
+                actor_id: currentPlayer.id,
+                anim_type: 'ask_miss',
+                action_key: `empty-draw-${drawnCardId || 'empty'}-${Date.now()}`,
               },
         })
         .eq('id', room.id);
-
-      if (!completedFam) {
-        const drawnCard = allCards.find((c) => c.id === drawnCardId);
-        setActionAnim({
-          type: 'ask_miss',
-          card: drawnCard,
-          label: 'Pioche !',
-          key: `empty-draw-${drawnCardId || 'empty'}-${Date.now()}`,
-        });
-      }
     } else {
       const nextPlayer = getNextPlayer(currentPlayer.seat_order, false);
 
@@ -406,7 +414,6 @@ export function GameBoard({
       return;
     }
 
-    // Tours 1 et 2 : simple avertissement + passage au joueur suivant
     setMissedTurns(nextMissed);
     const nextPlayer = getNextPlayer(currentPlayer.seat_order, room.draw_pile.length > 0);
 
@@ -567,6 +574,7 @@ export function GameBoard({
     const hasCard = targetPlayer.hand.includes(askedCard.id);
 
     if (hasCard) {
+      // Succès : transfert de la carte et le joueur rejoue
       const newTargetHand = targetPlayer.hand.filter((id) => id !== askedCard!.id);
       const rawMyHand = [...currentPlayer.hand, askedCard.id];
       const { completedFamilyIds, newHand } = checkCompletedFamilies(rawMyHand, allCards);
@@ -609,19 +617,15 @@ export function GameBoard({
             : {
                 text: `${currentPlayer.name} a pris "${askedCard.title}" à ${targetPlayer.name} !`,
                 type: 'success',
+                card_id: askedCard.id,
+                actor_id: currentPlayer.id,
+                anim_type: 'ask_success',
+                action_key: `steal-${askedCard.id}-${Date.now()}`,
               },
         })
         .eq('id', room.id);
-
-      if (!completedFam) {
-        setActionAnim({
-          type: 'ask_success',
-          card: askedCard,
-          label: `Pris à ${targetPlayer.name} !`,
-          key: `steal-${askedCard.id}-${Date.now()}`,
-        });
-      }
     } else {
+      // Échec : pioche (avec gestion de la "Bonne pioche" !)
       const newDrawPile = [...room.draw_pile];
       const drawnCardId = newDrawPile.shift();
       let newMyHand = [...currentPlayer.hand];
@@ -675,19 +679,13 @@ export function GameBoard({
                   ? `Bonne pioche ! ${currentPlayer.name} a pioché "${askedCard.title}" et rejoue !`
                   : `${currentPlayer.name} a demandé "${askedCard.title}" à ${targetPlayer.name}... Pioche !`,
                 type: isGoodDraw ? 'success' : 'miss',
+                card_id: drawnCardId,
+                actor_id: currentPlayer.id,
+                anim_type: isGoodDraw ? 'good_draw' : 'ask_miss',
+                action_key: `draw-${drawnCardId || 'empty'}-${Date.now()}`,
               },
         })
         .eq('id', room.id);
-
-      if (!completedFam) {
-        const drawnCard = allCards.find((c) => c.id === drawnCardId);
-        setActionAnim({
-          type: isGoodDraw ? 'good_draw' : 'ask_miss',
-          card: drawnCard,
-          label: isGoodDraw ? 'Bonne pioche ! Tu rejoues' : 'Pioche !',
-          key: `draw-${drawnCardId || 'empty'}-${Date.now()}`,
-        });
-      }
     }
 
     closeAskModal();
@@ -780,10 +778,11 @@ export function GameBoard({
         alt=""
         className="pointer-events-none select-none absolute inset-0 m-auto h-[85%] w-auto max-w-[90%] object-contain opacity-10"
       />
-      {/* 1. HEADER COMPACT */}
-      <div className="px-3 pt-3 pb-1 flex items-center justify-between gap-2 flex-shrink-0">
+
+      {/* 1. HEADER COMPACT (responsive mobile : le bouton Quitter ne sort plus jamais de l'écran) */}
+      <div className="px-2 pt-2.5 pb-1 flex items-center justify-between gap-1.5 flex-shrink-0 w-full min-w-0">
         <div
-          className={`px-3 py-1.5 rounded-full text-xs font-extrabold tracking-wide flex items-center gap-1.5 shadow whitespace-nowrap flex-shrink-0 ${
+          className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold tracking-wide flex items-center gap-1 shadow whitespace-nowrap truncate min-w-0 flex-shrink ${
             isMyTurn
               ? timeLeft <= 10
                 ? 'bg-sss-red text-white animate-pulse'
@@ -791,13 +790,13 @@ export function GameBoard({
               : 'bg-white/10 text-slate-200 backdrop-blur'
           }`}
         >
-          {isMyTurn ? `C'EST À TOI ! (${timeLeft}s)` : `Tour de ${currentTurnPlayer?.name || '...'}`}
+          {isMyTurn ? `À TOI (${timeLeft}s)` : `${currentTurnPlayer?.name || '...'}`}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 flex-shrink-0">
           {gameTimeLeft !== null && (
             <div
-              className={`px-2.5 py-1.5 rounded-full text-xs font-bold tabular-nums flex-shrink-0 whitespace-nowrap ${
+              className={`px-2 py-1 rounded-full text-[11px] font-bold tabular-nums whitespace-nowrap ${
                 gameTimeLeft <= 60
                   ? 'bg-sss-red text-white animate-pulse'
                   : 'bg-white/10 text-slate-100 backdrop-blur'
@@ -806,38 +805,38 @@ export function GameBoard({
               {Math.floor(gameTimeLeft / 60)}:{String(gameTimeLeft % 60).padStart(2, '0')}
             </div>
           )}
-          <div className="bg-white/10 backdrop-blur px-2.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1 flex-shrink-0 whitespace-nowrap">
-            <CheckCircle2 size={14} className="text-sss-gold" />
+          <div className="bg-white/10 backdrop-blur px-2 py-1 rounded-full text-[11px] font-bold flex items-center gap-1 whitespace-nowrap">
+            <CheckCircle2 size={13} className="text-sss-gold" />
             {currentPlayer.completed_families.length}
           </div>
-          <div className="bg-white/10 backdrop-blur px-2.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap">
+          <div className="bg-white/10 backdrop-blur px-2 py-1 rounded-full text-[11px] font-bold flex items-center gap-1 whitespace-nowrap">
             <img
               src="/images/cover.webp"
               alt="Pioche"
-              className="w-3.5 h-5 rounded-[3px] object-cover border border-sss-gold/60 flex-shrink-0"
+              className="w-3 h-4 rounded-[2px] object-cover border border-sss-gold/60 flex-shrink-0"
             />
             <span>{room.draw_pile.length}</span>
           </div>
           <button
             onClick={() => setInfoTab('rules')}
             title="Règles du jeu"
-            className="bg-white/10 hover:bg-white/20 text-white p-1.5 rounded-full transition flex-shrink-0"
+            className="bg-white/10 hover:bg-white/20 text-white p-1.5 rounded-full transition"
           >
-            <HelpCircle size={14} />
+            <HelpCircle size={13} />
           </button>
           <button
             onClick={() => setInfoTab('help')}
             title="Carte Aide"
-            className="bg-white/10 hover:bg-white/20 text-white p-1.5 rounded-full transition flex-shrink-0"
+            className="bg-white/10 hover:bg-white/20 text-white p-1.5 rounded-full transition"
           >
-            <BookOpen size={14} />
+            <BookOpen size={13} />
           </button>
           <button
             onClick={onLeave}
             title="Quitter la partie"
-            className="bg-sss-red/30 hover:bg-sss-red/50 text-red-100 p-1.5 rounded-full transition flex-shrink-0"
+            className="bg-sss-red/30 hover:bg-sss-red/50 text-red-100 p-1.5 rounded-full transition"
           >
-            <LogOut size={14} />
+            <LogOut size={13} />
           </button>
         </div>
       </div>
@@ -985,8 +984,6 @@ export function GameBoard({
                       );
                     })}
                   </div>
-
-                  {/* Dégradé discret en bas pour montrer qu'on peut scroller */}
                   <div className="pointer-events-none absolute bottom-0 left-0 right-1 h-5 bg-gradient-to-t from-white to-transparent rounded-b-lg" />
                 </div>
 
@@ -1244,7 +1241,7 @@ export function GameBoard({
         );
       })()}
 
-     {/* 9. ANIMATION PRISE / PIOCHE / BONNE PIOCHE */}
+      {/* 9. ANIMATION PRISE / PIOCHE / BONNE PIOCHE (synchronisée chez tous les joueurs) */}
       {actionAnim && (
         <ActionToastOverlay
           key={actionAnim.key}

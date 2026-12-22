@@ -4,8 +4,9 @@ import type { Card } from '../types';
 export interface ActionAnimationEvent {
   type: 'ask_success' | 'ask_miss' | 'good_draw';
   card?: Card;
-  label: string;
+  label?: string;
   key: string;
+  hideFace?: boolean; // true = les adversaires ne voient que le dos de la carte
 }
 
 interface ActionToastOverlayProps {
@@ -16,21 +17,29 @@ interface ActionToastOverlayProps {
 export function ActionToastOverlay({ event, onDone }: ActionToastOverlayProps) {
   const isDraw = event.type === 'ask_miss' || event.type === 'good_draw';
   const isGoodDraw = event.type === 'good_draw';
-  const [flipped, setFlipped] = useState(!isDraw);
+  const shouldReveal = !event.hideFace;
+  const [flipped, setFlipped] = useState(!isDraw && shouldReveal);
 
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
 
   useEffect(() => {
-    setFlipped(!isDraw);
-    const flipTimer = isDraw ? setTimeout(() => setFlipped(true), 420) : null;
+    if (!shouldReveal) {
+      setFlipped(false);
+    } else if (!isDraw) {
+      setFlipped(true);
+    } else {
+      setFlipped(false);
+    }
+
+    const flipTimer = isDraw && shouldReveal ? setTimeout(() => setFlipped(true), 420) : null;
     const doneTimer = setTimeout(() => onDoneRef.current(), isDraw ? 1700 : 1500);
 
     return () => {
       if (flipTimer) clearTimeout(flipTimer);
       clearTimeout(doneTimer);
     };
-  }, [event.key, isDraw]);
+  }, [event.key, isDraw, shouldReveal]);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center p-4">
@@ -49,7 +58,7 @@ export function ActionToastOverlay({ event, onDone }: ActionToastOverlayProps) {
             />
           </div>
 
-          {/* Recto (carte réelle ou fallback texte) */}
+          {/* Recto (affiché uniquement si shouldReveal est vrai) */}
           <div
             className={`flip-card-face flip-card-back rounded-2xl overflow-hidden border-2 shadow-2xl bg-white text-sss-navy-dark flex items-center justify-center ${
               event.type === 'ask_success'

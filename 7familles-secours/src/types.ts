@@ -25,6 +25,10 @@ export interface Room {
     type: 'success' | 'miss' | 'info' | 'family_complete';
     family_id?: string;
     player_name?: string;
+    card_id?: string;
+    actor_id?: string; // <-- qui a fait l'action
+    anim_type?: 'ask_success' | 'ask_miss' | 'good_draw';
+    action_key?: string;
   } | null;
   turn_started_at?: string | null;
   duration_minutes?: number | null;
