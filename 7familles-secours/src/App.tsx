@@ -346,7 +346,7 @@ export default function App() {
           ) : room.status === 'finished' ? (
             <Podium
               players={players}
-              currentPlayer={currentPlayer}
+              currentPlayerId={currentPlayer.id}
               families={families}
               onLeave={leaveRoom}
             />
