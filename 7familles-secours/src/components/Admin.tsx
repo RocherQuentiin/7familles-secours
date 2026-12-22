@@ -1,9 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
-import { getCurrentUserRole, logAudit, type UserRole } from '../lib/audit';
+import { logAudit, type UserRole } from '../lib/audit';
 import type { Card, Family } from '../types';
 import {
-  Lock,
   Upload,
   Check,
   X,
@@ -24,6 +23,7 @@ import {
   Search,
   Trash2,
   ScrollText,
+  Eye,
 } from 'lucide-react';
 
 interface SynonymRequest {
@@ -54,14 +54,14 @@ interface AuditLog {
   created_at: string;
 }
 
-export function Admin({ onBack }: { onBack: () => void }) {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [isUnlocked, setIsUnlocked] = useState(false);
-  const [role, setRole] = useState<UserRole | null>(null);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [authLoading, setAuthLoading] = useState(false);
+interface AdminProps {
+  role: UserRole;
+  onBack: () => void;
+  onLogout: () => void;
+  onSwitchToTrainer: () => void;
+}
 
+export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps) {
   const [activeTab, setActiveTab] = useState<'requests' | 'kpi' | 'catalog' | 'import' | 'audit'>(
     'requests'
   );
@@ -96,18 +96,6 @@ export function Admin({ onBack }: { onBack: () => void }) {
   const [editHint, setEditHint] = useState<string>('');
   const [newSynonym, setNewSynonym] = useState<string>('');
   const [savingCard, setSavingCard] = useState<boolean>(false);
-
-  // Restaure automatiquement la session admin / dev si déjà connecté
-  useEffect(() => {
-    const checkSession = async () => {
-      const actor = await getCurrentUserRole();
-      if (actor && (actor.role === 'admin' || actor.role === 'dev')) {
-        setRole(actor.role);
-        setIsUnlocked(true);
-      }
-    };
-    checkSession();
-  }, []);
 
   const loadData = async () => {
     setLoading(true);
@@ -152,50 +140,8 @@ export function Admin({ onBack }: { onBack: () => void }) {
   };
 
   useEffect(() => {
-    if (isUnlocked) loadData();
-  }, [isUnlocked]);
-
-  const handleUnlock = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    setAuthLoading(true);
-
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-
-    if (error || !data.user) {
-      setAuthError('Email ou mot de passe incorrect.');
-      setAuthLoading(false);
-      return;
-    }
-
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('role')
-      .eq('id', data.user.id)
-      .maybeSingle();
-
-    if (!profile?.role || !['admin', 'dev'].includes(profile.role)) {
-      await supabase.auth.signOut();
-      setAuthError("Ce compte n'a pas les droits administrateur.");
-      setAuthLoading(false);
-      return;
-    }
-
-    setRole(profile.role as UserRole);
-    setIsUnlocked(true);
-    setAuthLoading(false);
-  };
-
-  const handleLogout = async () => {
-    await supabase.auth.signOut();
-    setIsUnlocked(false);
-    setRole(null);
-    setEmail('');
-    setPassword('');
-  };
+    loadData();
+  }, []);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -586,84 +532,37 @@ export function Admin({ onBack }: { onBack: () => void }) {
     });
   };
 
-  // Écran de connexion
-  if (!isUnlocked) {
-    return (
-      <form
-        onSubmit={handleUnlock}
-        className="max-w-md mx-auto p-6 bg-white rounded-3xl shadow-2xl border-t-4 border-sss-gold space-y-4"
-      >
-        <div className="flex items-center justify-center gap-2 text-sss-navy">
-          <Lock size={22} className="text-sss-gold" />
-          <h2 className="text-xl font-black">Administration SSS</h2>
-        </div>
-        <p className="text-xs text-slate-500 text-center">
-          Connecte-toi avec ton compte administrateur ou développeur Supabase.
-        </p>
-
-        <input
-          type="email"
-          placeholder="Email admin"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          required
-          className="w-full p-3 bg-sss-surface border border-slate-300 rounded-xl text-sm text-sss-navy-dark focus:outline-none focus:ring-2 focus:ring-sss-gold"
-        />
-        <input
-          type="password"
-          placeholder="Mot de passe"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-          className="w-full p-3 bg-sss-surface border border-slate-300 rounded-xl text-sm text-sss-navy-dark focus:outline-none focus:ring-2 focus:ring-sss-gold"
-        />
-
-        {authError && (
-          <p className="text-xs font-bold text-sss-red bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-center">
-            {authError}
-          </p>
-        )}
-
-        <button
-          type="submit"
-          disabled={authLoading}
-          className="w-full py-3 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl shadow transition uppercase text-xs tracking-wide disabled:opacity-50"
-        >
-          {authLoading ? 'Connexion...' : 'Se connecter'}
-        </button>
-        <button
-          type="button"
-          onClick={onBack}
-          className="w-full py-2 border border-slate-200 rounded-xl text-slate-600 text-xs font-semibold hover:bg-slate-50"
-        >
-          Retour à l'accueil
-        </button>
-      </form>
-    );
-  }
-
   return (
     <div className="max-w-2xl mx-auto space-y-4 pb-8">
       {/* Header */}
       <div className="bg-sss-navy text-white rounded-3xl p-4 shadow-xl border-b-4 border-sss-gold space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               onClick={onBack}
-              className="p-2 bg-white/10 hover:bg-white/20 rounded-full transition"
+              className="p-2 bg-white/10 hover:bg-white/20 rounded-full transition flex-shrink-0"
               title="Retour à l'accueil"
             >
               <ArrowLeft size={18} />
             </button>
-            <div>
-              <h2 className="text-lg font-black leading-tight">Administration SSS</h2>
-              <p className="text-[11px] text-sky-200">
+            <div className="min-w-0">
+              <h2 className="text-lg font-black leading-tight truncate">Administration SSS</h2>
+              <p className="text-[11px] text-sky-200 truncate">
                 Rôle : <strong className="uppercase">{role}</strong> • {families.length} familles •{' '}
                 {cards.length} cartes • {actions.length} actions
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-1.5">
+
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <button
+              onClick={onSwitchToTrainer}
+              title="Basculer vers l'espace formateur"
+              className="px-2.5 py-1.5 bg-sky-500/20 hover:bg-sky-500/40 text-sky-100 rounded-full text-[11px] font-bold flex items-center gap-1 transition whitespace-nowrap"
+            >
+              <Eye size={13} />
+              <span className="hidden sm:inline">Formateur</span>
+            </button>
             <button
               onClick={loadData}
               disabled={loading}
@@ -673,9 +572,10 @@ export function Admin({ onBack }: { onBack: () => void }) {
               <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
             </button>
             <button
-              onClick={handleLogout}
+              onClick={onLogout}
               title="Se déconnecter"
-              className="p-2 bg-red-500/20 hover:bg-red-500/40 text-red-200 rounded-full transition"
+              aria-label="Se déconnecter"
+              className="p-2 bg-red-500/25 hover:bg-red-500/45 text-red-100 rounded-full transition"
             >
               <LogOut size={16} />
             </button>

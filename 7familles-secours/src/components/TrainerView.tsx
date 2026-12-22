@@ -2,7 +2,6 @@ import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import type { Card, Family, Player, Room } from '../types';
 import {
-  Lock,
   ArrowLeft,
   Users,
   RefreshCw,
@@ -15,20 +14,18 @@ import {
   UserX,
   Flag,
   Sparkles,
+  Shield,
 } from 'lucide-react';
-import { logAudit } from '../lib/audit';
+import { logAudit, type UserRole } from '../lib/audit';
 
 interface TrainerViewProps {
+  role: UserRole;
   onBack: () => void;
+  onLogout: () => void;
+  onSwitchToAdmin?: () => void;
 }
 
-export function TrainerView({ onBack }: TrainerViewProps) {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [isUnlocked, setIsUnlocked] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [authLoading, setAuthLoading] = useState(false);
-
+export function TrainerView({ role, onBack, onLogout, onSwitchToAdmin }: TrainerViewProps) {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [roomFilter, setRoomFilter] = useState<'active' | 'finished'>('active');
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
@@ -39,70 +36,8 @@ export function TrainerView({ onBack }: TrainerViewProps) {
   const [actionBusy, setActionBusy] = useState(false);
   const [zoomedCard, setZoomedCard] = useState<Card | null>(null);
 
-  // Restaure automatiquement la session formateur/admin si déjà connecté
-  useEffect(() => {
-    const checkSession = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session) return;
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', session.user.id)
-        .maybeSingle();
-      if (['trainer', 'admin', 'dev'].includes(profile?.role)) {
-        setIsUnlocked(true);
-      }
-    };
-    checkSession();
-  }, []);
-
-  const handleUnlock = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    setAuthLoading(true);
-
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-
-    if (error || !data.user) {
-      setAuthError('Email ou mot de passe incorrect.');
-      setAuthLoading(false);
-      return;
-    }
-
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('role')
-      .eq('id', data.user.id)
-      .maybeSingle();
-
-    if (!['trainer', 'admin', 'dev'].includes(profile?.role)) {
-      await supabase.auth.signOut();
-      setAuthError("Ce compte n'a pas les droits formateur.");
-      setAuthLoading(false);
-      return;
-    }
-
-    setIsUnlocked(true);
-    setAuthLoading(false);
-  };
-
-  const handleLogout = async () => {
-    await supabase.auth.signOut();
-    setIsUnlocked(false);
-    setEmail('');
-    setPassword('');
-    setSelectedRoomId(null);
-    setRoomPlayers([]);
-  };
-
   // Chargement initial du catalogue (familles & cartes)
   useEffect(() => {
-    if (!isUnlocked) return;
     const loadCatalog = async () => {
       const [{ data: fams }, { data: crds }] = await Promise.all([
         supabase.from('families').select('*'),
@@ -112,7 +47,7 @@ export function TrainerView({ onBack }: TrainerViewProps) {
       if (crds) setAllCards(crds);
     };
     loadCatalog();
-  }, [isUnlocked]);
+  }, []);
 
   // Chargement des salles (actives ou terminées récemment, avec polling toutes les 3s)
   const loadRooms = async () => {
@@ -132,11 +67,11 @@ export function TrainerView({ onBack }: TrainerViewProps) {
   };
 
   useEffect(() => {
-    if (!isUnlocked || selectedRoomId) return;
+    if (selectedRoomId) return;
     loadRooms();
     const interval = setInterval(loadRooms, 3000);
     return () => clearInterval(interval);
-  }, [isUnlocked, selectedRoomId, roomFilter]);
+  }, [selectedRoomId, roomFilter]);
 
   // Suivi en direct d'une salle sélectionnée (polling toutes les 3s)
   const loadSelectedRoom = async (roomId: string) => {
@@ -160,11 +95,11 @@ export function TrainerView({ onBack }: TrainerViewProps) {
   };
 
   useEffect(() => {
-    if (!isUnlocked || !selectedRoomId) return;
+    if (!selectedRoomId) return;
     loadSelectedRoom(selectedRoomId);
     const interval = setInterval(() => loadSelectedRoom(selectedRoomId), 3000);
     return () => clearInterval(interval);
-  }, [isUnlocked, selectedRoomId]);
+  }, [selectedRoomId]);
 
   const selectedRoom = useMemo(
     () => rooms.find((r) => r.id === selectedRoomId) || null,
@@ -293,62 +228,6 @@ export function TrainerView({ onBack }: TrainerViewProps) {
     return 'introuvable';
   };
 
-  // Écran de connexion
-  if (!isUnlocked) {
-    return (
-      <form
-        onSubmit={handleUnlock}
-        className="max-w-md mx-auto p-6 bg-white rounded-3xl shadow-2xl border-t-4 border-sss-blue space-y-4"
-      >
-        <div className="flex items-center justify-center gap-2 text-sss-navy">
-          <Lock size={22} className="text-sss-blue" />
-          <h2 className="text-xl font-black">Espace Formateur</h2>
-        </div>
-        <p className="text-xs text-slate-500 text-center">
-          Connecte-toi avec ton compte formateur ou administrateur.
-        </p>
-
-        <input
-          type="email"
-          placeholder="Email formateur"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          required
-          className="w-full p-3 bg-sss-surface border border-slate-300 rounded-xl text-sm text-sss-navy-dark focus:outline-none focus:ring-2 focus:ring-sss-blue"
-        />
-        <input
-          type="password"
-          placeholder="Mot de passe"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-          className="w-full p-3 bg-sss-surface border border-slate-300 rounded-xl text-sm text-sss-navy-dark focus:outline-none focus:ring-2 focus:ring-sss-blue"
-        />
-
-        {authError && (
-          <p className="text-xs font-bold text-sss-red bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-center">
-            {authError}
-          </p>
-        )}
-
-        <button
-          type="submit"
-          disabled={authLoading}
-          className="w-full py-3 bg-sss-navy hover:bg-sss-navy-dark text-white font-black rounded-xl shadow transition uppercase text-xs tracking-wide disabled:opacity-50"
-        >
-          {authLoading ? 'Connexion...' : 'Se connecter'}
-        </button>
-        <button
-          type="button"
-          onClick={onBack}
-          className="w-full py-2 border border-slate-200 rounded-xl text-slate-600 text-xs font-semibold hover:bg-slate-50"
-        >
-          Retour à l'accueil
-        </button>
-      </form>
-    );
-  }
-
   // Vue 1 : Liste des salles (Actives / Terminées récemment)
   if (!selectedRoom) {
     return (
@@ -367,13 +246,23 @@ export function TrainerView({ onBack }: TrainerViewProps) {
                 <Eye size={18} className="text-sss-gold" /> Espace Formateur
               </h2>
               <p className="text-[11px] text-sky-200">
-                {rooms.length} salle{rooms.length > 1 ? 's' : ''}{' '}
+                Rôle : <strong className="uppercase">{role}</strong> • {rooms.length} salle
+                {rooms.length > 1 ? 's' : ''}{' '}
                 {roomFilter === 'active' ? 'active' : 'terminée'}
                 {rooms.length > 1 ? 's' : ''} • Mise à jour auto (3s)
               </p>
             </div>
           </div>
           <div className="flex items-center gap-1.5">
+            {onSwitchToAdmin && (
+              <button
+                onClick={onSwitchToAdmin}
+                title="Basculer vers l'administration"
+                className="px-2.5 py-1.5 bg-sss-gold/20 hover:bg-sss-gold/30 text-sss-gold rounded-full text-[11px] font-bold flex items-center gap-1 transition"
+              >
+                <Shield size={13} /> Admin
+              </button>
+            )}
             <button
               onClick={loadRooms}
               disabled={loading}
@@ -383,7 +272,7 @@ export function TrainerView({ onBack }: TrainerViewProps) {
               <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
             </button>
             <button
-              onClick={handleLogout}
+              onClick={onLogout}
               title="Se déconnecter"
               className="p-2 bg-red-500/20 hover:bg-red-500/40 text-red-200 rounded-full transition"
             >
@@ -467,7 +356,7 @@ export function TrainerView({ onBack }: TrainerViewProps) {
     );
   }
 
-  // Vue 2 : Détail en direct d'une salle (modération + mains + localisation des cartes manquantes)
+  // Vue 2 : Détail en direct d'une salle
   return (
     <div className="max-w-5xl mx-auto space-y-4 pb-8">
       {/* Header salle */}
@@ -505,6 +394,15 @@ export function TrainerView({ onBack }: TrainerViewProps) {
           </div>
 
           <div className="flex items-center gap-1.5">
+            {onSwitchToAdmin && (
+              <button
+                onClick={onSwitchToAdmin}
+                title="Basculer vers l'administration"
+                className="px-2.5 py-1.5 bg-sss-gold/20 hover:bg-sss-gold/30 text-sss-gold rounded-full text-[11px] font-bold flex items-center gap-1 transition"
+              >
+                <Shield size={13} /> Admin
+              </button>
+            )}
             {selectedRoom.status !== 'finished' && (
               <button
                 onClick={handleEndGame}
@@ -523,7 +421,7 @@ export function TrainerView({ onBack }: TrainerViewProps) {
               <RefreshCw size={16} />
             </button>
             <button
-              onClick={handleLogout}
+              onClick={onLogout}
               title="Se déconnecter"
               className="p-2 bg-red-500/20 hover:bg-red-500/40 text-red-200 rounded-full transition"
             >
@@ -548,7 +446,6 @@ export function TrainerView({ onBack }: TrainerViewProps) {
             selectedRoom.current_turn_player_id === player.id;
           const playerCards = allCards.filter((c) => player.hand.includes(c.id));
 
-          // Regroupement par famille
           const grouped = families
             .map((fam) => {
               const famCards = playerCards
@@ -558,7 +455,6 @@ export function TrainerView({ onBack }: TrainerViewProps) {
             })
             .filter((g) => g.cards.length > 0);
 
-          // Indicateur "proche du but" (5 ou 6 cartes sur 7) avec localisation des cartes manquantes
           const closeFamilies = grouped
             .filter((g) => g.cards.length >= 5)
             .map((g) => {
@@ -578,7 +474,6 @@ export function TrainerView({ onBack }: TrainerViewProps) {
                 isTurn ? 'border-sss-gold ring-2 ring-sss-gold/30' : 'border-transparent'
               }`}
             >
-              {/* En-tête du joueur */}
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <h3 className="text-base font-black text-sss-navy truncate">
@@ -598,7 +493,6 @@ export function TrainerView({ onBack }: TrainerViewProps) {
                 </div>
               </div>
 
-              {/* Actions de modération par joueur */}
               {selectedRoom.status !== 'finished' && (
                 <div className="flex flex-wrap gap-1.5">
                   {isTurn && (
@@ -620,7 +514,6 @@ export function TrainerView({ onBack }: TrainerViewProps) {
                 </div>
               )}
 
-              {/* Badges "Coup de pouce" + localisation des cartes manquantes */}
               {closeFamilies.length > 0 && (
                 <div className="space-y-1.5">
                   {closeFamilies.map((g) => (
@@ -643,7 +536,6 @@ export function TrainerView({ onBack }: TrainerViewProps) {
                 </div>
               )}
 
-              {/* Cartes regroupées par famille */}
               {grouped.length === 0 ? (
                 <p className="text-xs text-slate-400 italic">Main vide.</p>
               ) : (

@@ -1,15 +1,19 @@
 import { useEffect, useState } from 'react';
 import { supabase } from './lib/supabase';
 import type { Card, Family, Player, Room } from './types';
+import type { UserRole } from './lib/audit';
 import { generateRoomCode } from './lib/gameLogic';
 import { Lobby } from './components/Lobby';
 import { GameBoard } from './components/GameBoard';
 import { Admin } from './components/Admin';
 import { TrainerView } from './components/TrainerView';
+import { StaffLogin } from './components/StaffLogin';
 import { Podium } from './components/Podium';
 
 export default function App() {
-  const [view, setView] = useState<'home' | 'admin' | 'trainer'>('home');  
+  const [view, setView] = useState<'home' | 'staff' | 'admin' | 'trainer'>('home');
+  const [staffRole, setStaffRole] = useState<UserRole | null>(null);
+
   const [playerName, setPlayerName] = useState('');
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [isInviteFlow, setIsInviteFlow] = useState(false);
@@ -93,8 +97,16 @@ export default function App() {
 
     const channel = supabase
       .channel(`room:${room.id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms', filter: `id=eq.${room.id}` }, refreshData)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'players', filter: `room_id=eq.${room.id}` }, refreshData)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'rooms', filter: `id=eq.${room.id}` },
+        refreshData
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'players', filter: `room_id=eq.${room.id}` },
+        refreshData
+      )
       .subscribe();
 
     const interval = setInterval(refreshData, 2000);
@@ -104,6 +116,21 @@ export default function App() {
       supabase.removeChannel(channel);
     };
   }, [room?.id, currentPlayer?.id]);
+
+  const handleStaffSuccess = (role: UserRole) => {
+    setStaffRole(role);
+    if (role === 'admin' || role === 'dev') {
+      setView('admin');
+    } else {
+      setView('trainer');
+    }
+  };
+
+  const handleStaffLogout = async () => {
+    await supabase.auth.signOut();
+    setStaffRole(null);
+    setView('home');
+  };
 
   const createRoom = async () => {
     if (!playerName.trim()) return alert('Entre ton prénom !');
@@ -138,7 +165,10 @@ export default function App() {
     if (existingRoom.status !== 'waiting') {
       return alert("Cette partie a déjà commencé, il n'est plus possible de la rejoindre.");
     }
-    const { data: existingPlayers } = await supabase.from('players').select('*').eq('room_id', existingRoom.id);
+    const { data: existingPlayers } = await supabase
+      .from('players')
+      .select('*')
+      .eq('room_id', existingRoom.id);
     if ((existingPlayers?.length || 0) >= 6) return alert('La salle est complète (6 joueurs max).');
 
     const { data: newPlayer } = await supabase
@@ -167,21 +197,44 @@ export default function App() {
     setRoom(null);
     setCurrentPlayer(null);
     setPlayers([]);
-    // Nettoie aussi ?room=XXXX dans l'URL si tu es venu via un QR Code !
     window.history.replaceState({}, '', window.location.pathname);
   };
 
-  if (view === 'admin') {
+  // Écran de connexion unique Staff
+  if (view === 'staff') {
     return (
       <div className="min-h-screen bg-slate-100 py-10 px-4">
-        <Admin onBack={() => setView('home')} />
+        <StaffLogin onSuccess={handleStaffSuccess} onBack={() => setView('home')} />
       </div>
     );
   }
-  if (view === 'trainer') {
+
+  // Vue Admin (rôles admin et dev)
+  if (view === 'admin' && staffRole && (staffRole === 'admin' || staffRole === 'dev')) {
     return (
-      <div className="min-h-screen bg-slate-100 py-8 px-4">
-        <TrainerView onBack={() => setView('home')} />
+      <div className="min-h-screen bg-slate-100 py-10 px-4">
+        <Admin
+          role={staffRole}
+          onBack={() => setView('home')}
+          onLogout={handleStaffLogout}
+          onSwitchToTrainer={() => setView('trainer')}
+        />
+      </div>
+    );
+  }
+
+  // Vue Formateur (rôles trainer, admin et dev)
+  if (view === 'trainer' && staffRole) {
+    return (
+      <div className="min-h-screen bg-slate-100 py-10 px-4">
+        <TrainerView
+          role={staffRole}
+          onBack={() => setView('home')}
+          onLogout={handleStaffLogout}
+          onSwitchToAdmin={
+            staffRole === 'admin' || staffRole === 'dev' ? () => setView('admin') : undefined
+          }
+        />
       </div>
     );
   }
@@ -206,7 +259,6 @@ export default function App() {
           </div>
 
           {isInviteFlow ? (
-            /* VUE INVITATION (quand ?room=XXXX est dans l'URL) */
             <div className="space-y-4">
               <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl text-center">
                 <p className="text-[11px] font-bold uppercase tracking-wide text-sss-blue">
@@ -246,7 +298,6 @@ export default function App() {
               </button>
             </div>
           ) : (
-            /* VUE CLASSIQUE (accès direct sans lien d'invitation) */
             <>
               <input
                 type="text"
@@ -280,16 +331,10 @@ export default function App() {
               </div>
 
               <button
-                onClick={() => setView('admin')}
+                onClick={() => setView('staff')}
                 className="w-full text-xs text-slate-500 hover:text-sss-navy underline transition"
               >
-                Accès Administration (Import JSON)
-              </button>
-              <button
-                onClick={() => setView('trainer')}
-                className="w-full text-xs text-slate-500 hover:text-sss-navy underline transition"
-              >
-                Accès Formateur
+                Espace staff / Connexion
               </button>
             </>
           )}
@@ -301,7 +346,7 @@ export default function App() {
           ) : room.status === 'finished' ? (
             <Podium
               players={players}
-              currentPlayerId={currentPlayer.id}
+              currentPlayer={currentPlayer}
               families={families}
               onLeave={leaveRoom}
             />
