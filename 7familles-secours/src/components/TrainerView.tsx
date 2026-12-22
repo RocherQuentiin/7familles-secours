@@ -11,6 +11,10 @@ import {
   X,
   Clock,
   LogOut,
+  SkipForward,
+  UserX,
+  Flag,
+  Sparkles,
 } from 'lucide-react';
 
 interface TrainerViewProps {
@@ -25,11 +29,13 @@ export function TrainerView({ onBack }: TrainerViewProps) {
   const [authLoading, setAuthLoading] = useState(false);
 
   const [rooms, setRooms] = useState<Room[]>([]);
+  const [roomFilter, setRoomFilter] = useState<'active' | 'finished'>('active');
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [roomPlayers, setRoomPlayers] = useState<Player[]>([]);
   const [families, setFamilies] = useState<Family[]>([]);
   const [allCards, setAllCards] = useState<Card[]>([]);
   const [loading, setLoading] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
   const [zoomedCard, setZoomedCard] = useState<Card | null>(null);
 
   // Restaure automatiquement la session formateur/admin si déjà connecté
@@ -107,14 +113,19 @@ export function TrainerView({ onBack }: TrainerViewProps) {
     loadCatalog();
   }, [isUnlocked]);
 
-  // Chargement des salles actives (avec polling toutes les 3s)
+  // Chargement des salles (actives ou terminées récemment, avec polling toutes les 3s)
   const loadRooms = async () => {
     setLoading(true);
-    const { data } = await supabase
+    const query = supabase
       .from('rooms')
       .select('*')
-      .in('status', ['waiting', 'playing'])
       .order('created_at', { ascending: false });
+
+    const { data } =
+      roomFilter === 'active'
+        ? await query.in('status', ['waiting', 'playing'])
+        : await query.eq('status', 'finished').limit(20);
+
     if (data) setRooms(data as Room[]);
     setLoading(false);
   };
@@ -124,7 +135,7 @@ export function TrainerView({ onBack }: TrainerViewProps) {
     loadRooms();
     const interval = setInterval(loadRooms, 3000);
     return () => clearInterval(interval);
-  }, [isUnlocked, selectedRoomId]);
+  }, [isUnlocked, selectedRoomId, roomFilter]);
 
   // Suivi en direct d'une salle sélectionnée (polling toutes les 3s)
   const loadSelectedRoom = async (roomId: string) => {
@@ -158,6 +169,123 @@ export function TrainerView({ onBack }: TrainerViewProps) {
     () => rooms.find((r) => r.id === selectedRoomId) || null,
     [rooms, selectedRoomId]
   );
+
+  // Trouve le joueur suivant dans l'ordre des sièges
+  const getNextPlayer = (
+    playersList: Player[],
+    fromSeatOrder: number,
+    canDraw: boolean
+  ): Player | null => {
+    if (playersList.length === 0) return null;
+    const ordered = [...playersList].sort((a, b) => a.seat_order - b.seat_order);
+    const total = ordered.length;
+    for (let step = 1; step <= total; step++) {
+      const candidateSeat = (fromSeatOrder + step) % total;
+      const candidate = ordered.find((p) => p.seat_order === candidateSeat);
+      if (candidate && (candidate.hand.length > 0 || canDraw)) {
+        return candidate;
+      }
+    }
+    return ordered[0];
+  };
+
+  // --- ACTIONS DE MODÉRATION ---
+
+  const handleEndGame = async () => {
+    if (!selectedRoom) return;
+    if (!confirm(`Terminer immédiatement la partie ${selectedRoom.code} et afficher le podium ?`)) {
+      return;
+    }
+    setActionBusy(true);
+    await supabase
+      .from('rooms')
+      .update({
+        status: 'finished',
+        last_action: {
+          text: 'Partie terminée par le formateur. Voici le classement final.',
+          type: 'info',
+        },
+      })
+      .eq('id', selectedRoom.id);
+    await loadSelectedRoom(selectedRoom.id);
+    setActionBusy(false);
+  };
+
+  const handleSkipTurn = async (player: Player) => {
+    if (!selectedRoom || roomPlayers.length < 2) return;
+    setActionBusy(true);
+    const nextPlayer = getNextPlayer(
+      roomPlayers,
+      player.seat_order,
+      (selectedRoom.draw_pile?.length || 0) > 0
+    );
+    await supabase
+      .from('rooms')
+      .update({
+        current_turn_player_id: nextPlayer?.id || roomPlayers[0].id,
+        turn_started_at: new Date().toISOString(),
+        last_action: {
+          text: `Le formateur a passé le tour de ${player.name}.`,
+          type: 'miss',
+        },
+      })
+      .eq('id', selectedRoom.id);
+    await loadSelectedRoom(selectedRoom.id);
+    setActionBusy(false);
+  };
+
+  const handleKickPlayer = async (player: Player) => {
+    if (!selectedRoom) return;
+    if (
+      !confirm(
+        `Exclure ${player.name} ? Ses ${player.hand.length} carte(s) seront remises et mélangées dans la pioche.`
+      )
+    ) {
+      return;
+    }
+    setActionBusy(true);
+
+    const returnedCards = [...player.hand];
+    const newDrawPile = [...(selectedRoom.draw_pile || []), ...returnedCards].sort(
+      () => Math.random() - 0.5
+    );
+    const remainingPlayers = roomPlayers.filter((p) => p.id !== player.id);
+
+    const isTheirTurn = selectedRoom.current_turn_player_id === player.id;
+    const nextPlayer =
+      isTheirTurn && remainingPlayers.length > 0
+        ? getNextPlayer(remainingPlayers, player.seat_order, newDrawPile.length > 0)
+        : null;
+
+    const roomUpdate: Record<string, unknown> = {
+      draw_pile: newDrawPile,
+      last_action: {
+        text: `${player.name} a été exclu par le formateur. Ses ${returnedCards.length} carte(s) ont été remises dans la pioche.`,
+        type: 'miss',
+      },
+    };
+
+    if (nextPlayer) {
+      roomUpdate.current_turn_player_id = nextPlayer.id;
+      roomUpdate.turn_started_at = new Date().toISOString();
+    }
+
+    await supabase.from('rooms').update(roomUpdate).eq('id', selectedRoom.id);
+    await supabase.from('players').delete().eq('id', player.id);
+
+    await loadSelectedRoom(selectedRoom.id);
+    setActionBusy(false);
+  };
+
+  // Localise une carte manquante (chez un adversaire ou dans la pioche)
+  const locateCard = (cardId: string, ownerId: string): string => {
+    const holder = roomPlayers.find(
+      (p) => p.id !== ownerId && p.hand.includes(cardId)
+    );
+    if (holder) return `chez ${holder.name}`;
+    if (selectedRoom?.draw_pile?.includes(cardId)) return 'dans la pioche';
+    return 'introuvable';
+  };
 
   // Écran de connexion
   if (!isUnlocked) {
@@ -215,7 +343,7 @@ export function TrainerView({ onBack }: TrainerViewProps) {
     );
   }
 
-  // Vue 1 : Liste des salles actives
+  // Vue 1 : Liste des salles (Actives / Terminées récemment)
   if (!selectedRoom) {
     return (
       <div className="max-w-3xl mx-auto space-y-4 pb-8">
@@ -233,7 +361,9 @@ export function TrainerView({ onBack }: TrainerViewProps) {
                 <Eye size={18} className="text-sss-gold" /> Espace Formateur
               </h2>
               <p className="text-[11px] text-sky-200">
-                {rooms.length} salle{rooms.length > 1 ? 's' : ''} active{rooms.length > 1 ? 's' : ''} • Mise à jour auto (3s)
+                {rooms.length} salle{rooms.length > 1 ? 's' : ''}{' '}
+                {roomFilter === 'active' ? 'active' : 'terminée'}
+                {rooms.length > 1 ? 's' : ''} • Mise à jour auto (3s)
               </p>
             </div>
           </div>
@@ -256,9 +386,35 @@ export function TrainerView({ onBack }: TrainerViewProps) {
           </div>
         </div>
 
+        {/* Filtre Actives / Terminées récemment */}
+        <div className="flex gap-2">
+          <button
+            onClick={() => setRoomFilter('active')}
+            className={`px-4 py-2 rounded-full text-xs font-black transition ${
+              roomFilter === 'active'
+                ? 'bg-sss-navy text-white shadow'
+                : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            Salles actives
+          </button>
+          <button
+            onClick={() => setRoomFilter('finished')}
+            className={`px-4 py-2 rounded-full text-xs font-black transition ${
+              roomFilter === 'finished'
+                ? 'bg-sss-navy text-white shadow'
+                : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            Terminées récemment
+          </button>
+        </div>
+
         {rooms.length === 0 ? (
           <div className="bg-white rounded-2xl p-8 text-center text-sm text-slate-400 shadow">
-            Aucune salle en attente ou en cours pour le moment.
+            {roomFilter === 'active'
+              ? 'Aucune salle en attente ou en cours pour le moment.'
+              : 'Aucune salle terminée récemment.'}
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -276,10 +432,16 @@ export function TrainerView({ onBack }: TrainerViewProps) {
                     className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
                       r.status === 'playing'
                         ? 'bg-emerald-100 text-emerald-700'
+                        : r.status === 'finished'
+                        ? 'bg-slate-200 text-slate-700'
                         : 'bg-amber-100 text-amber-700'
                     }`}
                   >
-                    {r.status === 'playing' ? 'En cours' : 'En attente'}
+                    {r.status === 'playing'
+                      ? 'En cours'
+                      : r.status === 'finished'
+                      ? 'Terminée'
+                      : 'En attente'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
@@ -299,12 +461,12 @@ export function TrainerView({ onBack }: TrainerViewProps) {
     );
   }
 
-  // Vue 2 : Détail en direct d'une salle (toutes les mains + indicateurs coup de pouce)
+  // Vue 2 : Détail en direct d'une salle (modération + mains + localisation des cartes manquantes)
   return (
     <div className="max-w-5xl mx-auto space-y-4 pb-8">
       {/* Header salle */}
       <div className="bg-sss-navy text-white rounded-3xl p-4 shadow-xl border-b-4 border-sss-gold space-y-2">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <button
               onClick={() => {
@@ -326,7 +488,7 @@ export function TrainerView({ onBack }: TrainerViewProps) {
               <p className="text-[11px] text-sky-200 flex items-center gap-2">
                 <span>
                   <Users size={11} className="inline mr-1" />
-                  {roomPlayers.length} joueurs
+                  {roomPlayers.length} joueur{roomPlayers.length > 1 ? 's' : ''}
                 </span>
                 <span>• Pioche : {selectedRoom.draw_pile?.length || 0} cartes</span>
                 {selectedRoom.status === 'finished' && (
@@ -337,6 +499,16 @@ export function TrainerView({ onBack }: TrainerViewProps) {
           </div>
 
           <div className="flex items-center gap-1.5">
+            {selectedRoom.status !== 'finished' && (
+              <button
+                onClick={handleEndGame}
+                disabled={actionBusy}
+                className="px-3 py-1.5 bg-sss-red hover:bg-red-700 disabled:opacity-50 text-white rounded-full text-[11px] font-black uppercase flex items-center gap-1.5 transition"
+                title="Terminer la partie immédiatement"
+              >
+                <Flag size={12} /> Terminer
+              </button>
+            )}
             <button
               onClick={() => loadSelectedRoom(selectedRoom.id)}
               className="p-2 bg-white/10 hover:bg-white/20 rounded-full transition"
@@ -365,7 +537,9 @@ export function TrainerView({ onBack }: TrainerViewProps) {
       {/* Grille des joueurs et de leurs mains */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {roomPlayers.map((player) => {
-          const isTurn = selectedRoom.current_turn_player_id === player.id;
+          const isTurn =
+            selectedRoom.status === 'playing' &&
+            selectedRoom.current_turn_player_id === player.id;
           const playerCards = allCards.filter((c) => player.hand.includes(c.id));
 
           // Regroupement par famille
@@ -378,8 +552,18 @@ export function TrainerView({ onBack }: TrainerViewProps) {
             })
             .filter((g) => g.cards.length > 0);
 
-          // Indicateur "proche du but" (5 ou 6 cartes sur 7)
-          const closeFamilies = grouped.filter((g) => g.cards.length >= 5);
+          // Indicateur "proche du but" (5 ou 6 cartes sur 7) avec localisation des cartes manquantes
+          const closeFamilies = grouped
+            .filter((g) => g.cards.length >= 5)
+            .map((g) => {
+              const missing = allCards
+                .filter((c) => c.family_id === g.fam.id && !player.hand.includes(c.id))
+                .map((c) => ({
+                  card: c,
+                  location: locateCard(c.id, player.id),
+                }));
+              return { ...g, missing };
+            });
 
           return (
             <div
@@ -408,16 +592,47 @@ export function TrainerView({ onBack }: TrainerViewProps) {
                 </div>
               </div>
 
-              {/* Badges "Coup de pouce" si proche de compléter une famille */}
-              {closeFamilies.length > 0 && (
+              {/* Actions de modération par joueur */}
+              {selectedRoom.status !== 'finished' && (
                 <div className="flex flex-wrap gap-1.5">
-                  {closeFamilies.map((g) => (
-                    <span
-                      key={g.fam.id}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 border border-amber-300 text-amber-800 rounded-full text-[10px] font-black"
+                  {isTurn && (
+                    <button
+                      onClick={() => handleSkipTurn(player)}
+                      disabled={actionBusy}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 rounded-lg text-[10px] font-black uppercase disabled:opacity-50 transition"
                     >
-                      Proche : {g.fam.name} ({g.cards.length}/7)
-                    </span>
+                      <SkipForward size={11} /> Passer le tour
+                    </button>
+                  )}
+                  <button
+                    onClick={() => handleKickPlayer(player)}
+                    disabled={actionBusy}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-red-50 hover:bg-red-100 border border-red-200 text-sss-red rounded-lg text-[10px] font-black uppercase disabled:opacity-50 transition"
+                  >
+                    <UserX size={11} /> Exclure
+                  </button>
+                </div>
+              )}
+
+              {/* Badges "Coup de pouce" + localisation des cartes manquantes */}
+              {closeFamilies.length > 0 && (
+                <div className="space-y-1.5">
+                  {closeFamilies.map((g) => (
+                    <div
+                      key={g.fam.id}
+                      className="p-2 bg-amber-50 border border-amber-300 text-amber-900 rounded-xl text-[10px] space-y-1"
+                    >
+                      <div className="flex items-center gap-1 font-black">
+                        <Sparkles size={10} /> Proche : {g.fam.name} ({g.cards.length}/7)
+                      </div>
+                      <ul className="space-y-0.5 pl-3.5 list-disc font-semibold text-amber-800">
+                        {g.missing.map(({ card, location }) => (
+                          <li key={card.id}>
+                            <span className="font-bold">« {card.title} »</span> → {location}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   ))}
                 </div>
               )}
@@ -496,7 +711,9 @@ export function TrainerView({ onBack }: TrainerViewProps) {
             ) : (
               <div className="p-6 bg-white text-slate-900">
                 <h3 className="text-lg font-black">{zoomedCard.title}</h3>
-                {zoomedCard.hint && <p className="text-sm text-slate-600 mt-2">{zoomedCard.hint}</p>}
+                {zoomedCard.hint && (
+                  <p className="text-sm text-slate-600 mt-2">{zoomedCard.hint}</p>
+                )}
               </div>
             )}
           </div>
