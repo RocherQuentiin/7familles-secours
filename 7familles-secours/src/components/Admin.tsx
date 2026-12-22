@@ -1372,7 +1372,8 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
 
               <input
                 type="email"
-                placeholder="Email verrouillé (optionnel)"
+                required
+                placeholder="Email"
                 value={invitedEmail}
                 onChange={(e) => setInvitedEmail(e.target.value)}
                 className="p-2.5 bg-sss-surface border border-slate-300 rounded-xl text-xs"
