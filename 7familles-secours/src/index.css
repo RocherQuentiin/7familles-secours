@@ -45,3 +45,63 @@
 .flip-card-back {
   transform: rotateY(180deg);
 }
+
+/* Animations légères pour différencier prise / pioche / bonne pioche */
+@keyframes card-steal-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-48px) scale(0.72) rotate(-6deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0) scale(1.04) rotate(0deg);
+  }
+  75% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(48px) scale(0.78);
+  }
+}
+
+@keyframes card-draw-in {
+  0% {
+    opacity: 0;
+    transform: translate(60px, -60px) scale(0.6) rotate(12deg);
+  }
+  22% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1) rotate(0deg);
+  }
+  78% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(0, 48px) scale(0.78);
+  }
+}
+
+@keyframes card-good-draw-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(224, 180, 43, 0.7);
+  }
+  50% {
+    box-shadow: 0 0 28px 10px rgba(224, 180, 43, 0.55);
+  }
+}
+
+.animate-steal-in {
+  animation: card-steal-in 1.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-draw-in {
+  animation: card-draw-in 1.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-good-draw-glow {
+  animation: card-good-draw-pulse 0.8s ease-in-out 2;
+}

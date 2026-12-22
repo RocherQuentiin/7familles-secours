@@ -4,6 +4,10 @@ import { supabase } from '../lib/supabase';
 import type { Card, Family, Player, Room } from '../types';
 import { checkCompletedFamilies } from '../lib/gameLogic';
 import { FamilyCompleteOverlay } from './FamilyCompleteOverlay';
+import {
+  ActionToastOverlay,
+  type ActionAnimationEvent,
+} from './ActionToastOverlay';
 
 import {
   X,
@@ -114,6 +118,7 @@ export function GameBoard({
     key: string;
   } | null>(null);
   const lastCelebrationKeyRef = useRef<string | null>(null);
+  const [actionAnim, setActionAnim] = useState<ActionAnimationEvent | null>(null);
 
   const isMyTurn = room.current_turn_player_id === currentPlayer.id;
   const currentTurnPlayer = players.find((p) => p.id === room.current_turn_player_id);
@@ -339,6 +344,16 @@ export function GameBoard({
               },
         })
         .eq('id', room.id);
+
+      if (!completedFam) {
+        const drawnCard = allCards.find((c) => c.id === drawnCardId);
+        setActionAnim({
+          type: 'ask_miss',
+          card: drawnCard,
+          label: 'Pioche !',
+          key: `empty-draw-${drawnCardId || 'empty'}-${Date.now()}`,
+        });
+      }
     } else {
       const nextPlayer = getNextPlayer(currentPlayer.seat_order, false);
 
@@ -597,6 +612,15 @@ export function GameBoard({
               },
         })
         .eq('id', room.id);
+
+      if (!completedFam) {
+        setActionAnim({
+          type: 'ask_success',
+          card: askedCard,
+          label: `Pris à ${targetPlayer.name} !`,
+          key: `steal-${askedCard.id}-${Date.now()}`,
+        });
+      }
     } else {
       const newDrawPile = [...room.draw_pile];
       const drawnCardId = newDrawPile.shift();
@@ -654,6 +678,16 @@ export function GameBoard({
               },
         })
         .eq('id', room.id);
+
+      if (!completedFam) {
+        const drawnCard = allCards.find((c) => c.id === drawnCardId);
+        setActionAnim({
+          type: isGoodDraw ? 'good_draw' : 'ask_miss',
+          card: drawnCard,
+          label: isGoodDraw ? 'Bonne pioche ! Tu rejoues' : 'Pioche !',
+          key: `draw-${drawnCardId || 'empty'}-${Date.now()}`,
+        });
+      }
     }
 
     closeAskModal();
@@ -1209,6 +1243,15 @@ export function GameBoard({
           />
         );
       })()}
+
+     {/* 9. ANIMATION PRISE / PIOCHE / BONNE PIOCHE */}
+      {actionAnim && (
+        <ActionToastOverlay
+          key={actionAnim.key}
+          event={actionAnim}
+          onDone={() => setActionAnim(null)}
+        />
+      )}
     </div>
   );
 }
