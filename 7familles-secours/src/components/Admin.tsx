@@ -24,6 +24,9 @@ import {
   Trash2,
   ScrollText,
   Eye,
+  UserPlus,
+  Copy,
+  Ban,
 } from 'lucide-react';
 
 interface SynonymRequest {
@@ -54,6 +57,16 @@ interface AuditLog {
   created_at: string;
 }
 
+interface InviteRow {
+  id: string;
+  role: 'admin' | 'trainer';
+  invited_email: string | null;
+  expires_at: string;
+  used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
 interface AdminProps {
   role: UserRole;
   onBack: () => void;
@@ -62,9 +75,9 @@ interface AdminProps {
 }
 
 export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps) {
-  const [activeTab, setActiveTab] = useState<'requests' | 'kpi' | 'catalog' | 'import' | 'audit'>(
-    'requests'
-  );
+  const [activeTab, setActiveTab] = useState<
+    'requests' | 'kpi' | 'catalog' | 'import' | 'invites' | 'audit'
+  >('requests');
 
   // État import JSON
   const [status, setStatus] = useState<string>('');
@@ -75,6 +88,7 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
   const [requests, setRequests] = useState<SynonymRequest[]>([]);
   const [actions, setActions] = useState<ActionLog[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [invites, setInvites] = useState<InviteRow[]>([]);
   const [roomModeMap, setRoomModeMap] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState<'pending' | 'accepted' | 'rejected'>('pending');
   const [loading, setLoading] = useState(false);
@@ -97,6 +111,16 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
   const [newSynonym, setNewSynonym] = useState<string>('');
   const [savingCard, setSavingCard] = useState<boolean>(false);
 
+  // États pour l'onglet Invitations (admin / dev)
+  const canInvite = role === 'admin' || role === 'dev';
+  const [inviteRole, setInviteRole] = useState<'trainer' | 'admin'>('trainer');
+  const [invitedEmail, setInvitedEmail] = useState('');
+  const [expiresInHours, setExpiresInHours] = useState(48);
+  const [creatingInvite, setCreatingInvite] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [generatedInviteUrl, setGeneratedInviteUrl] = useState<string | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+
   const loadData = async () => {
     setLoading(true);
     const [
@@ -106,6 +130,7 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
       { data: acts },
       { data: rms },
       { data: logs },
+      { data: invs },
     ] = await Promise.all([
       supabase.from('families').select('*'),
       supabase.from('cards').select('*'),
@@ -117,6 +142,13 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
         .select('*')
         .order('created_at', { ascending: false })
         .limit(100),
+      canInvite
+        ? supabase
+            .from('invites')
+            .select('id, role, invited_email, expires_at, used_at, revoked_at, created_at')
+            .order('created_at', { ascending: false })
+            .limit(30)
+        : Promise.resolve({ data: [] as InviteRow[] }),
     ]);
 
     if (fams) setFamilies(fams);
@@ -136,12 +168,87 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
       setRoomModeMap(map);
     }
     if (logs) setAuditLogs(logs as AuditLog[]);
+    if (invs) setInvites(invs as InviteRow[]);
     setLoading(false);
   };
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [canInvite]);
+
+  const handleCreateInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canInvite) return;
+    setInviteError(null);
+    setGeneratedInviteUrl(null);
+    setCopiedInvite(false);
+    setCreatingInvite(true);
+
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        throw new Error('Session expirée, reconnecte-toi.');
+      }
+
+      const fnUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/invites/create`;
+      const res = await fetch(fnUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          role: inviteRole,
+          invitedEmail: invitedEmail.trim() || null,
+          expiresInHours,
+          appUrl: window.location.origin,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'Impossible de créer l’invitation.');
+      }
+
+      setGeneratedInviteUrl(data.inviteUrl);
+      setInvitedEmail('');
+      await logAudit(
+        'INVITE_CREATED',
+        `Invitation ${inviteRole} créée (${invitedEmail.trim() || 'tout email'}, ${expiresInHours}h).`
+      );
+      await loadData();
+    } catch (err: any) {
+      setInviteError(err?.message || 'Erreur inconnue');
+    } finally {
+      setCreatingInvite(false);
+    }
+  };
+
+  const handleCopyInvite = async () => {
+    if (!generatedInviteUrl) return;
+    await navigator.clipboard.writeText(generatedInviteUrl);
+    setCopiedInvite(true);
+    setTimeout(() => setCopiedInvite(false), 2000);
+  };
+
+  const handleRevokeInvite = async (id: string) => {
+    const { error } = await supabase
+      .from('invites')
+      .update({ revoked_at: new Date().toISOString() })
+      .eq('id', id)
+      .is('used_at', null);
+
+    if (error) {
+      setInviteError(error.message);
+      return;
+    }
+    await logAudit('INVITE_REVOKED', `Invitation ${id} révoquée.`);
+    await loadData();
+  };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -410,7 +517,6 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
     const askTotal = success + misses + goodDraws;
     const successRate = askTotal > 0 ? Math.round(((success + goodDraws) / askTotal) * 100) : 0;
 
-    // Stats par famille
     const byFamily = families
       .map((fam) => {
         const famActs = filteredActions.filter((a) => a.family_id === fam.id);
@@ -432,7 +538,6 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
       })
       .sort((a, b) => b.total - a.total);
 
-    // Top erreurs QCM & signes ratés
     const cardErrorMap: Record<string, { qcm: number; miss: number }> = {};
     for (const a of filteredActions) {
       if (!a.card_id) continue;
@@ -474,7 +579,16 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
 
   const handleExportKpiCsv = async () => {
     const rows: string[][] = [
-      ['Section', 'Nom', 'Famille', 'Actions / Total', 'Reussites', 'Taux (%)', 'Erreurs QCM', 'Pioches ratees'],
+      [
+        'Section',
+        'Nom',
+        'Famille',
+        'Actions / Total',
+        'Reussites',
+        'Taux (%)',
+        'Erreurs QCM',
+        'Pioches ratees',
+      ],
       [
         'Global',
         `Filtre: ${kpiPeriod} / ${kpiMode}`,
@@ -530,6 +644,35 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
       hour: '2-digit',
       minute: '2-digit',
     });
+  };
+
+  const getInviteBadge = (inv: InviteRow) => {
+    if (inv.revoked_at) {
+      return (
+        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700">
+          Révoquée
+        </span>
+      );
+    }
+    if (inv.used_at) {
+      return (
+        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
+          Utilisée
+        </span>
+      );
+    }
+    if (new Date(inv.expires_at).getTime() <= Date.now()) {
+      return (
+        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-600">
+          Expirée
+        </span>
+      );
+    }
+    return (
+      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+        Active
+      </span>
+    );
   };
 
   return (
@@ -633,6 +776,19 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
             <Upload size={14} />
             Import JSON
           </button>
+          {canInvite && (
+            <button
+              onClick={() => setActiveTab('invites')}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 flex-shrink-0 transition ${
+                activeTab === 'invites'
+                  ? 'bg-sss-gold text-sss-navy-dark'
+                  : 'bg-white/10 text-white hover:bg-white/20'
+              }`}
+            >
+              <UserPlus size={14} />
+              Invitations
+            </button>
+          )}
           <button
             onClick={() => setActiveTab('audit')}
             className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 flex-shrink-0 transition ${
@@ -838,7 +994,6 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
       {/* ONGLET 2 : KPI & STATISTIQUES */}
       {activeTab === 'kpi' && (
         <div className="space-y-4">
-          {/* Barre de filtres KPI + Export CSV */}
           <div className="bg-white rounded-2xl p-3 shadow-md flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               {(['all', '7d', '30d'] as const).map((p) => (
@@ -882,7 +1037,6 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
             </button>
           </div>
 
-          {/* 4 Chiffres clés */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="bg-white rounded-2xl p-3.5 shadow border-b-4 border-sss-navy">
               <p className="text-[11px] font-bold text-slate-500">Actions totales</p>
@@ -908,7 +1062,6 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
             </div>
           </div>
 
-          {/* Performance par famille */}
           <div className="bg-white rounded-2xl p-4 shadow-md space-y-3">
             <h3 className="text-sm font-black text-sss-navy uppercase tracking-wide">
               Activité & réussite par famille
@@ -949,7 +1102,6 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
             )}
           </div>
 
-          {/* Top des signes manqués / erreurs QCM */}
           <div className="bg-white rounded-2xl p-4 shadow-md space-y-3">
             <h3 className="text-sm font-black text-sss-navy uppercase tracking-wide">
               Signes les plus manqués / confondus
@@ -1116,7 +1268,6 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
                     </div>
                   </div>
 
-                  {/* Synonymes */}
                   <div className="pt-2 border-t border-slate-100 space-y-2">
                     <div className="flex flex-wrap gap-1.5">
                       {(card.synonyms || []).map((syn) => (
@@ -1195,7 +1346,148 @@ export function Admin({ role, onBack, onLogout, onSwitchToTrainer }: AdminProps)
         </div>
       )}
 
-      {/* ONGLET 5 : JOURNAL D'AUDIT */}
+      {/* ONGLET 5 : INVITATIONS (Admin / Dev) */}
+      {activeTab === 'invites' && canInvite && (
+        <div className="space-y-4">
+          <form
+            onSubmit={handleCreateInvite}
+            className="bg-white rounded-2xl p-4 shadow-md space-y-3"
+          >
+            <div className="flex items-center gap-2 text-sss-navy">
+              <UserPlus size={18} className="text-sss-gold" />
+              <h3 className="text-sm font-black uppercase tracking-wide">
+                Inviter un formateur ou un admin
+              </h3>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <select
+                value={inviteRole}
+                onChange={(e) => setInviteRole(e.target.value as 'trainer' | 'admin')}
+                className="p-2.5 bg-sss-surface border border-slate-300 rounded-xl text-xs font-bold text-sss-navy-dark"
+              >
+                <option value="trainer">Formateur (trainer)</option>
+                <option value="admin">Administrateur (admin)</option>
+              </select>
+
+              <input
+                type="email"
+                placeholder="Email verrouillé (optionnel)"
+                value={invitedEmail}
+                onChange={(e) => setInvitedEmail(e.target.value)}
+                className="p-2.5 bg-sss-surface border border-slate-300 rounded-xl text-xs"
+              />
+
+              <select
+                value={expiresInHours}
+                onChange={(e) => setExpiresInHours(Number(e.target.value))}
+                className="p-2.5 bg-sss-surface border border-slate-300 rounded-xl text-xs font-bold text-sss-navy-dark"
+              >
+                <option value={24}>Expire dans 24h</option>
+                <option value={48}>Expire dans 48h</option>
+                <option value={168}>Expire dans 7 jours</option>
+              </select>
+            </div>
+
+            {inviteError && (
+              <p className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                {inviteError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={creatingInvite}
+              className="w-full py-2.5 bg-sss-gold hover:bg-sss-gold-hover text-sss-navy-dark font-black rounded-xl text-xs uppercase tracking-wide disabled:opacity-50 transition"
+            >
+              {creatingInvite ? 'Génération...' : 'Générer le lien d’invitation'}
+            </button>
+
+            {generatedInviteUrl && (
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl space-y-2">
+                <p className="text-[11px] font-bold text-emerald-800">
+                  Lien à envoyer (affiché une seule fois, le jeton est hashé en base) :
+                </p>
+                <div className="flex items-center gap-2">
+                  <input
+                    readOnly
+                    value={generatedInviteUrl}
+                    className="flex-1 px-2.5 py-1.5 bg-white border border-emerald-300 rounded-lg text-xs font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCopyInvite}
+                    className="px-3 py-1.5 bg-sss-navy text-white rounded-lg text-xs font-bold flex items-center gap-1"
+                  >
+                    {copiedInvite ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedInvite ? 'Copié' : 'Copier'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </form>
+
+          <div className="bg-white rounded-2xl p-4 shadow-md space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs font-black uppercase tracking-wide text-sss-navy">
+                Invitations récentes
+              </h4>
+              <button
+                type="button"
+                onClick={loadData}
+                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
+                title="Actualiser"
+              >
+                <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+              </button>
+            </div>
+
+            {invites.length === 0 ? (
+              <p className="text-xs text-slate-400">Aucune invitation pour le moment.</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {invites.map((inv) => {
+                  const canRevoke =
+                    !inv.revoked_at &&
+                    !inv.used_at &&
+                    new Date(inv.expires_at).getTime() > Date.now();
+                  return (
+                    <div
+                      key={inv.id}
+                      className="py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-sss-navy-dark truncate">
+                          {inv.invited_email || 'Tout e-mail'} •{' '}
+                          <span className="uppercase text-sss-blue">{inv.role}</span>
+                        </p>
+                        <p className="text-[10px] text-slate-400">
+                          Expire le {new Date(inv.expires_at).toLocaleString('fr-FR')}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        {getInviteBadge(inv)}
+                        {canRevoke && (
+                          <button
+                            type="button"
+                            onClick={() => handleRevokeInvite(inv.id)}
+                            className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg"
+                            title="Révoquer"
+                          >
+                            <Ban size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ONGLET 6 : JOURNAL D'AUDIT */}
       {activeTab === 'audit' && (
         <div className="bg-white rounded-2xl p-4 shadow-md space-y-2.5 max-h-[65vh] overflow-y-auto">
           {auditLogs.length === 0 ? (
